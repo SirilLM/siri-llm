@@ -87,8 +87,8 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 - 追问：Siri 接着问时发往 `/v1/sessions/<会话号>/responses`（抓包确认），请求里只有新的一句话和 `previous_choice_id`；这个地址不拦的话，请求会原样发给千问，千问返回 `session not exist or expired`，Siri 显示「无法从千问获得回答」。前文存在 `SiriLLMSessions`（`src/session.mjs`），整块读写，所以有条数、字数、段数和时间的上限。照片跟着存：视觉智能的追问请求里没有照片（抓包确认），不存的话模型只看到一句说明，会答「没收到图片」。各段对话的照片合计不超过 `KEEP_PHOTO_CHARS`（240 万个 base64 字符，给 Surge 单个存储值 4MB 的上限留足余量），超出的从最早的开始换成一句说明；整块写不进去时去掉照片再存一次；模型不能识图时不存。追问的响应沿用地址里的会话号，开头不发 `session.created`：这一点是照首次回答推的，没抓到千问对追问的真实响应，只有 @Rabbit-Spec 在 iOS 和 Mac 上测试过这种写法。要对照，在设置里关掉「Siri 对话」接管，让千问真的答一次首问和一次追问，抓下来看。
 - 断流重发：连接被复用时，如果对方已经把它关掉，会报 `EOF`、`Connection reset by peer` 之类的错，原样重发一次通常就通（`src/llm.mjs` 的 `fetchWithRetry`，对话、画图、下载都走它）。只认这类错误：超时、DNS、证书不重发；剩下的时间不到 10 秒也不重发。不加 `Connection: close`，HTTP/2 不允许这个头。
 - 上游忙：抓包里 Gemini 回过一次 503（`UNAVAILABLE`，「This model is currently experiencing high demand」）。`fetchWithRetry` 对 503 隔 1 秒（util 的 `wait`，Surge 手册确认脚本支持 `setTimeout`）再发一次，同样只一次、剩不到 10 秒不发，重发的超时是剩下的秒数减去等的 1 秒。只认 503：429（限流）、502 / 504（网关）、529（Claude 过载）不重发，要加再说。日志里会有「上游回 503（太忙），1 秒后重发一次」。
-- 联网搜索（DeepSeek）：预设里的 `serverTools(模型名)` 返回服务商自己执行的工具，用户打开 `WebSearch` 且模型是 `deepseek-flash`（官方 Web Tools 页只写了这个型号）才放进 `tools`。关思考时是普通联网搜索，响应是回答加 `message.annotations`：`extractAnnotations`（`src/llm.mjs`）把各家格式的引用统一成 `url_citation`，`createSiriResponse` 在 `text.value.done` 和 `content[].done` 之间补发 `text.annotations[].added`。追问只存回答文字，官方页写明搜索结果、打开的网页和思考不会进入之后各轮的上下文。
-- 联网和画图不同时发：官方页的错误表写着 `other tools cannot be used together with deepseek_web_search, …`，所以打开联网搜索时 `resolveConfig` 把 `image` 置空，只发联网工具，内置提示词也换成不画图的版本。[@shine1973](https://github.com/shine1973) 的提交让两者共存、靠开思考绕开，要回传 `reasoning_content` 并改会话存储，没有采纳。想重新评估，先用真实密钥各发一次（关思考、开思考）「画图工具加联网工具」的请求，看是不是 400；密钥放环境变量，不要写进文件。
+- 联网搜索：由 `resolveServerTools`（`src/providers.mjs`）统一按服务商/接口格式决定服务端搜索工具与互斥策略——`deepseek-flash` 带 `DEEPSEEK_WEB_TOOLS`（互斥）、`responses` 带 `RESPONSES_WEB_TOOLS`（可与画图共存）、`anthropic` 带 `ANTHROPIC_WEB_TOOLS`（Claude 可与画图共存；Gemini 经兼容中转映射 Google Search 时互斥）。`extractAnnotations`（`src/llm.mjs`）统一解析各家引用（含 Anthropic `web_search_tool_result`），`createSiriResponse` 在 `text.value.done` 和 `content[].done` 之间补发 `text.annotations[].added`。`testModel` 也会携带 `serverTools`，方便在设置面板直接验证联网。
+- 联网和画图互斥策略：DeepSeek 官方页的错误表写着 `other tools cannot be used together with deepseek_web_search, …`，Gemini 经兼容中转走 Google Search grounding 时同样不能混客户端工具，因此这些互斥场景打开联网搜索时 `resolveConfig` 把 `image` 置空；Responses 格式与 Claude 模型下两者可共存。
 - Quantumult X 的请求超时：官方 `sample.conf` 写明 `$task.fetch` 默认 10 秒超时，文档没有给调大的办法。util 的 `fetch` 把 `Timeout` 换算成毫秒放进请求对象的 `timeout` 字段，并另设定时器兜底；QX 认不认这个字段没验证过，所以 `Timeout` 在 QX 上只确定能缩短。下载图片的二进制请求（`src/deps.mjs`）不带这个字段。要验证：QX 里用一个答得超过 10 秒的模型，`Timeout` 设 60，看是不是 10 秒左右断开，断开时报「连不上模型服务」。
 - Shadowrocket：没有官方的模块文档。WebView 引擎来自官方更新日志（2.2.78「添加 WebView 脚本引擎支持」），写法参照 [@lijedi](https://github.com/lijedi) 在真机上跑通的手动配置（http-request、WebView 引擎、读请求体）；紧凑写法和 `requires-body=true` 来自 [@leozvc](https://github.com/leozvc) 的提交，没有对照官方文档。画图要脚本提前返回二进制响应，官方更新日志里这项修复在 2.2.83 测试版。util 在小火箭上删不掉存储（`removeItem` 返回 `false`），所以 `src/deps.mjs` 写空串；`policy` 由 util 写成 `X-Surge-Proxy` 请求头，没有去掉，小火箭认不认没查到。要验证：装好模块，问一句话、打开设置面板、画一张图、设一次 `Policy`。
 
@@ -110,5 +110,5 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 
 ## 没做的想法
 
-- 绘图的额外请求参数：自定义服务商和中转现在不能给画图请求加参数。可以加一个设置框，或对 `gpt-image*` 自动带 `output_format: "jpeg"`，让大图直接变小。
+- 绘图的额外请求参数：目前已对中转与自定义服务商的 `gpt-image*` 自动带 `output_format: "jpeg"`；其余自定义参数可后续加设置框。
 - 超过上限时转成 JPEG：用 WebView 里的画布重新编码。画布在 Surge 的 WebView 里能不能用，还没验证。

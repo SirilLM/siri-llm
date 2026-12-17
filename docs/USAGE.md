@@ -61,8 +61,8 @@ Surge、Loon、Quantumult X、Stash、Shadowrocket 通用：把 Siri 的通用�
 | `OpenAIKey`、`OpenAIModel` | GPT 的密钥和模型名 |
 | `GeminiKey`、`GeminiModel` | Gemini 的密钥和模型名 |
 | `DeepSeekKey`、`DeepSeekModel` | DeepSeek 的密钥和模型名 |
-| `RelayURL`、`RelayKey`、`RelayModel`、`RelayFormat` | 普通中转：地址、密钥、模型名、格式（`openai` 或 `anthropic`） |
-| `WebSearch` | DeepSeek 联网搜索：默认 `0`（关闭），填 `1` 打开。只有 `deepseek-flash` 能用，打开后不能画图，见[联网搜索](#联网搜索) |
+| `RelayURL`、`RelayKey`、`RelayModel`、`RelayFormat` | 普通中转：地址、密钥、模型名、格式（`openai`、`responses` 或 `anthropic`） |
+| `WebSearch` | 联网搜索：默认 `0`（关闭），填 `1` 打开。支持 Responses 格式、Claude 格式（含中转与自定义服务商）以及 DeepSeek 的 `deepseek-flash`，见[联网搜索](#联网搜索) |
 | `ImageProvider`、`ImageModel` | 用哪一家画图（`grok` / `openai` / `gemini` / `relay`，留空表示不画图）和模型名 |
 | `SystemPrompt` | 系统提示词，留空用内置的 |
 | `ComposePrompt` | 创作（写作工具里的「撰写」）的提示词，留空用内置的 |
@@ -159,11 +159,11 @@ Surge、Loon、Quantumult X、Stash、Shadowrocket 通用：把 Siri 的通用�
 | `relay` | 必须填 `ImageModel` | `RelayKey`，地址用 `RelayURL` |
 
 - Gemini 画图走原生的 `:generateContent`，需要付费的密钥。Imagen 系列已经下线，填了会直接提示。
-- 自定义服务商或中转的地址是 `generativelanguage.googleapis.com` 时，画图也走 Gemini 原生接口；别的地址一律用 OpenAI 风格的 `/images/generations`。
+- 自定义服务商或中转的地址是 `generativelanguage.googleapis.com` 时，画图也走 Gemini 原生接口；别的地址一律用 OpenAI 风格的 `/images/generations`（模型名以 `gpt-image` 开头时自动要求 JPEG，避免大图超过本地存储上限）。
 - 对话模型要支持工具调用（这几家的官方接口都支持，中转要看它背后接的模型）。不支持时，脚本会去掉工具再试一次，这时只能聊天、不能画图。
-- GPT 的 `gpt-6.2-sol` 等型号在 Chat Completions 里不能带工具。要画图就用默认的 `gpt-6-luna`，或者在自定义服务商里选 OpenAI Responses 格式。
+- GPT 的 `gpt-6.2-sol` 等型号在 Chat Completions 里不能带工具。要画图就用默认的 `gpt-6-luna`，或者在中转 / 自定义服务商里选 OpenAI Responses 格式。
 - Claude、DeepSeek 自己不能画图，可以用它们对话、用别家画图。
-- DeepSeek 打开[联网搜索](#联网搜索)后不能画图。
+- DeepSeek 或经 Claude 接口调 Gemini 打开[联网搜索](#联网搜索)后不能同时画图；Responses 格式与 Claude 模型可同时使用。
 - 本地最多保留最近 5 张图（合计约 18 MB 以内），单张不能超过 9 MB。
 - 画图比对话慢，建议 `Timeout` 设到 60 秒以上。对话和画图共用这一个时间额度；画图的生成和下载加起来不超过它。
 - 要让 Surge 能拦下图片请求，模块会把 `yabuli-sh-prod.oss-cn-shanghai.aliyuncs.com` 加进 MITM 主机名。千问真实生成的图片路径不一样，不会被拦。
@@ -174,15 +174,15 @@ Surge、Loon、Quantumult X、Stash、Shadowrocket 通用：把 Siri 的通用�
 
 ## 联网搜索
 
-默认关闭。把 `WebSearch` 设成 `1`，或在设置面板「模型」页打开「联网搜索」，Siri 对话就会在需要时先上网搜索再回答。
+默认关闭。把 `WebSearch` 设成 `1`，或在设置面板「模型」页打开「联网搜索」，Siri 对话和面板的「测试连接」就会在需要时先上网搜索再回答。
 
-- 只有 DeepSeek 的 `deepseek-flash` 能用。其他型号、其他服务商和自定义服务商填了也没有效果。
-- 请求里多带 DeepSeek 的 `deepseek_web_search` 和 `deepseek_read_url` 两个工具。搜索和读网页都由 DeepSeek 的服务器完成，要不要上网由模型自己决定。
-- 回答下面附来源卡片。模块把 DeepSeek 返回的引用（`message.annotations`）转成千问的 `url_citation`：同一个网址只留一条，只收 http(s) 开头的，最多 20 条。
-- 思考保持关闭。DeepSeek 的文档里，关闭思考是普通联网搜索，回答带引用。
-- 打开后不能画图。DeepSeek 的错误说明写着其他工具不能和联网工具一起用，所以请求里只有联网工具，没有 `generate_image`，内置提示词也换成不能画图的版本。关掉联网搜索，画图照旧。
-- 只用于 Siri 对话，写作工具和视觉智能不联网。
-- DeepSeek 拒绝联网工具时，模块去掉工具重发一次，这次回答不联网，日志里有说明。
+- 支持以下配置：
+  - **OpenAI Responses 格式**（中转选 `responses` 或自定义服务商选 OpenAI Responses）：自动带上 `{"type": "web_search"}`，可与画图同时使用。
+  - **Claude 格式**（内置 Claude、中转选 `anthropic` 或自定义服务商选 Claude 格式）：自动带上 `web_search_20250305`。Claude 模型可与画图共存；若经兼容中转在 Claude 格式下调用 Gemini（映射为 Google Search），为满足上游限制会暂停画图工具。
+  - **DeepSeek 的 `deepseek-flash`**：带上 `deepseek_web_search` 与 `deepseek_read_url` 两个工具，关闭思考，打开后不能画图。
+- 回答下面附来源卡片。模块把各家返回的引用（`message.annotations`、Responses `annotations`、Anthropic `citations` 及 `web_search_tool_result`）统一转成千问的 `url_citation`：同一个网址只留一条，只收 http(s) 开头的，最多 20 条。
+- 只用于 Siri 对话（及面板测试），写作工具和视觉智能不联网。
+- 上游拒绝联网工具时，模块去掉工具重发一次，这次回答不联网，日志里有说明。
 - 追问时只带上回答文字，上一轮读过的链接内容不会带上。
 - 搜索比普通回答慢，等不到结果就把 `Timeout` 调大。
 

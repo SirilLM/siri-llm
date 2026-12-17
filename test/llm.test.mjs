@@ -425,18 +425,22 @@ test("extractAnnotations / parseResponse：各家格式的网址引用统一成 
 	const responses = parseResponse(200, JSON.stringify({ output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "参考", annotations: [{ type: "url_citation", url: "https://openai.com/news", title: "OpenAI News" }] }] }] }));
 	assert.deepEqual(responses.annotations, [{ type: "url_citation", url_citation: { index: 0, title: "OpenAI News", url: "https://openai.com/news" } }]);
 
-	// Anthropic 的 content[].citations，和顶层的网址字符串数组（同一个网址只算一条）
+	// Anthropic 的 content[].citations、web_search_tool_result 和顶层的网址字符串数组（同一个网址只算一条）
 	const anthropic = parseResponse(
 		200,
 		JSON.stringify({
 			type: "message",
-			content: [{ type: "text", text: "来自 Claude", citations: [{ type: "web_search_result_location", url: "https://anthropic.com/a", title: "Anthropic" }] }],
+			content: [
+				{ type: "web_search_tool_result", content: [{ type: "web_search_result", url: "https://jma.go.jp/weather", title: "日本气象厅" }] },
+				{ type: "text", text: "来自 Claude", citations: [{ type: "web_search_result_location", url: "https://anthropic.com/a", title: "Anthropic" }] },
+			],
 			citations: ["https://perplexity.ai/x", "https://anthropic.com/a"],
 		}),
 	);
 	assert.deepEqual(anthropic.annotations, [
-		{ type: "url_citation", url_citation: { index: 0, title: "Anthropic", url: "https://anthropic.com/a" } },
-		{ type: "url_citation", url_citation: { index: 1, title: "https://perplexity.ai/x", url: "https://perplexity.ai/x" } },
+		{ type: "url_citation", url_citation: { index: 0, title: "日本气象厅", url: "https://jma.go.jp/weather" } },
+		{ type: "url_citation", url_citation: { index: 1, title: "Anthropic", url: "https://anthropic.com/a" } },
+		{ type: "url_citation", url_citation: { index: 2, title: "https://perplexity.ai/x", url: "https://perplexity.ai/x" } },
 	]);
 
 	assert.equal(extractAnnotations({ citations: Array.from({ length: MAX_CITATIONS + 5 }, (_, i) => `https://example.com/${i}`) }).length, MAX_CITATIONS);

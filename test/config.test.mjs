@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { DEFAULT_ACCOUNT_TEXT, IMAGE_PROVIDERS, TIMEOUT, defaultSystemPrompt, maskKey, normalizeRelayURL, parseArgument, resolveConfig, resolveImageConfig } from "../src/config.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "../src/compose.mjs";
 import { DEFAULT_VISION_PROMPT } from "../src/vision.mjs";
-import { DEEPSEEK_WEB_TOOLS, resolveProviderName } from "../src/providers.mjs";
+import { ANTHROPIC_WEB_TOOLS, DEEPSEEK_WEB_TOOLS, RESPONSES_WEB_TOOLS, resolveProviderName } from "../src/providers.mjs";
 import { argString } from "./helpers.mjs";
 
 test("parseArgument：值里可以放 & = % + 这些字符，不会被截断", () => {
@@ -115,7 +115,7 @@ test("resolveConfig：预设里固定带的请求参数（Grok 降推理强度�
 	for (const [provider, key] of [["claude", "ClaudeKey"], ["gemini", "GeminiKey"]]) assert.equal(pick(provider, key), undefined, provider);
 });
 
-test("resolveConfig：WebSearch 只认 1；打开后 deepseek-flash 带上联网工具、关思考、不画图；别的型号和别的服务商不受影响", () => {
+test("resolveConfig：WebSearch 只认 1；DeepSeek / Responses / Claude 格式分别带对应搜索工具，与画图的互斥规则正确", () => {
 	const ds = extra => resolveConfig({ Provider: "deepseek", DeepSeekKey: "k", ...extra });
 	const draw = { ImageProvider: "grok", GrokKey: "g" };
 
@@ -129,15 +129,27 @@ test("resolveConfig：WebSearch 只认 1；打开后 deepseek-flash 带上联网
 	for (const model of ["deepseek-v4-pro", "deepseek-chat", "deepseek-flash-x"]) assert.equal(ds({ WebSearch: "1", DeepSeekModel: model }).serverTools, undefined, model);
 	for (const [provider, key] of [
 		["grok", "GrokKey"],
-		["claude", "ClaudeKey"],
 		["openai", "OpenAIKey"],
 		["gemini", "GeminiKey"],
 	]) {
 		assert.equal(resolveConfig({ Provider: provider, [key]: "k", WebSearch: "1" }).serverTools, undefined, provider);
 	}
-	assert.equal(resolveConfig({ Provider: "relay", RelayURL: "https://a.com/v1", RelayModel: "m", WebSearch: "1" }).serverTools, undefined);
+	// 内置 Claude 及中转 Claude/Responses 支持联网
+	const claudeOn = resolveConfig({ Provider: "claude", ClaudeKey: "k", WebSearch: "1", ...draw });
+	assert.deepEqual(claudeOn.serverTools, ANTHROPIC_WEB_TOOLS);
+	assert.equal(claudeOn.image.ok, true, "Claude 模型联网与画图可共存");
 
-	// 联网工具不能和画图工具一起发：打开后 image 是 null，内置提示词也不再说能画图
+	assert.equal(resolveConfig({ Provider: "relay", RelayURL: "https://a.com/v1", RelayModel: "m", WebSearch: "1" }).serverTools, undefined);
+	const relayResp = resolveConfig({ Provider: "relay", RelayURL: "https://a.com/v1", RelayFormat: "responses", RelayModel: "gpt-6.2-sol", WebSearch: "1", ImageProvider: "relay", ImageModel: "gpt-image-2" });
+	assert.deepEqual(relayResp.serverTools, RESPONSES_WEB_TOOLS);
+	assert.equal(relayResp.image.ok, true, "Responses 联网与画图可共存");
+	assert.deepEqual(relayResp.image.extra, { output_format: "jpeg" }, "中转 gpt-image 默认 JPEG");
+
+	const relayGemini = resolveConfig({ Provider: "relay", RelayURL: "https://a.com/v1", RelayFormat: "anthropic", RelayModel: "gemini-4-hydrogen-high", WebSearch: "1", ImageProvider: "relay", ImageModel: "gemini-nano-banana-3" });
+	assert.deepEqual(relayGemini.serverTools, ANTHROPIC_WEB_TOOLS);
+	assert.equal(relayGemini.image, null, "Gemini 经 Claude 接口联网时不能混画图工具");
+
+	// DeepSeek 联网工具不能和画图工具一起发：打开后 image 是 null，内置提示词也不再说能画图
 	assert.equal(ds(draw).image.ok, true);
 	assert.equal(ds({ ...draw, WebSearch: "1" }).image, null);
 	assert.equal(ds({ ...draw, WebSearch: "1" }).system, defaultSystemPrompt(false));

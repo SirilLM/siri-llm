@@ -90,13 +90,15 @@ arguments:
     default: 'openai'
     options:
       - value: 'openai'
-        label: 'OpenAI 格式（绝大多数中转）'
+        label: 'OpenAI Chat 格式（/chat/completions）'
+      - value: 'responses'
+        label: 'OpenAI Responses 格式（/responses，支持 GPT 联网）'
       - value: 'anthropic'
-        label: 'Claude 格式'
+        label: 'Claude 格式（/messages，支持 Claude/Gemini 联网）'
   WebSearch:
     type: switch
-    title: '[联网] DeepSeek 联网搜索'
-    description: '开启：先上网搜索再回答，附来源卡片，这时不能画图；关闭：不联网'
+    title: '[联网] 联网搜索'
+    description: '开启：先上网搜索再回答并附来源卡片；关闭：不联网'
     default: false
   ImageProvider:
     type: input

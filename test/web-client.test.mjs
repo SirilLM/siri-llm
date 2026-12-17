@@ -821,6 +821,24 @@ test("联网搜索：只有对话用 DeepSeek 时才有这张卡片；点开关�
 	assert.ok(!panel.section("绘图").querySelector(".foot").textContent.includes("联网搜索"), "别家服务商用不了联网搜索，不提它");
 });
 
+test("联网搜索：中转切到 Responses / Claude 时显示卡片，Responses 可与画图共存、Claude 格式下的 Gemini 与画图互斥", async () => {
+	const panel = await openPanel({ args: { Provider: "relay", RelayURL: "https://example.com/v1", RelayModel: "gpt-6.2-sol", RelayFormat: "openai", ImageProvider: "relay", ImageModel: "gpt-image-2" } });
+	panel.go("模型");
+	assert.ok(!panel.titles().includes("联网搜索"), "OpenAI Chat 格式不显示联网搜索");
+
+	panel.button("Responses").click();
+	assert.ok(panel.titles().includes("联网搜索"), "切到 Responses 显示联网搜索");
+	panel.toggle("联网搜索");
+	assert.deepEqual(panel.activeNote("联网搜索"), ["打开：可与画图同时使用。"]);
+	assert.ok(!panel.section("绘图").querySelector(".foot").textContent.includes("这时不能画图"), "Responses 联网与画图可共存");
+
+	panel.button("Claude").click();
+	panel.type(panel.input("对话模型", "模型"), "gemini-4-hydrogen-high");
+	panel.go("模型");
+	assert.deepEqual(panel.activeNote("联网搜索"), ["打开：这时 Siri 不能画图。"]);
+	assert.match(panel.section("绘图").querySelector(".foot").textContent, /联网搜索打开着，这时不能画图/);
+});
+
 // ---------- 设置页 ----------
 
 test("通用设置：日志等级默认显示「警告（默认）」，选项保存的是英文等级；等待秒数、账号名有默认提示", async () => {

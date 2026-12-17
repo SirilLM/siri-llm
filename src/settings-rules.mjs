@@ -96,7 +96,8 @@ const RULES = {
 	RelayFormat: raw => {
 		const text = raw.trim().toLowerCase();
 		if (!text) return ok("");
-		return ["openai", "anthropic", "claude"].includes(text) ? ok(text === "openai" ? "openai" : "anthropic") : fail("接口格式只能选 OpenAI 或 Claude。");
+		if (text === "openai" || text === "responses") return ok(text);
+		return ["anthropic", "claude"].includes(text) ? ok("anthropic") : fail("接口格式只能选 OpenAI、Responses 或 Claude。");
 	},
 	ImageProvider: raw => {
 		if (!raw.trim()) return ok("");

@@ -6,7 +6,7 @@
 #!loon_version=3.5.1(978)
 #!homepage=https://github.com/SirilLM/siri-llm
 #!icon=https://raw.githubusercontent.com/SirilLM/siri-llm/main/icons/siri-llm.png
-#!date=2026-12-17 01:57:55
+#!date=2026-12-17 09:07:26
 
 [Argument]
 Provider = select,"grok","claude","openai","gemini","deepseek","relay",tag=[对话] 现在用哪一家,desc=grok: Grok（xAI）；claude: Claude（Anthropic）；openai: ChatGPT（OpenAI）；gemini: Gemini（Google）；deepseek: DeepSeek；relay: 普通中转（OpenAI 兼容）；想换一家，只改这一项。
@@ -23,8 +23,8 @@ DeepSeekModel = input,"deepseek-flash",tag=[DeepSeek] 模型名称,desc=改成�
 RelayURL = input,"",tag=[中转] 地址,desc=写到 /v1 为止，例如 https://example.com/v1。只写域名时会自动补上 /v1。
 RelayKey = input,"",tag=[中转] 密钥,desc=自己搭的中转不需要密钥时可以留空。
 RelayModel = input,"",tag=[中转] 模型名称,desc=按中转给的名称填写，必填。
-RelayFormat = select,"openai","anthropic",tag=[中转] 接口格式,desc=openai: OpenAI 格式（绝大多数中转）；anthropic: Claude 格式；不确定就保持 openai。
-WebSearch = select,"0","1",tag=[联网] DeepSeek 联网搜索,desc=1: 先上网搜索再回答，附来源卡片，这时不能画图；0: 不联网（默认）；只有 DeepSeek 的 deepseek-flash 支持。
+RelayFormat = select,"openai","responses","anthropic",tag=[中转] 接口格式,desc=openai: OpenAI Chat 格式（/chat/completions）；responses: OpenAI Responses 格式（/responses，支持 GPT 联网）；anthropic: Claude 格式（/messages，支持 Claude/Gemini 联网）；不确定就保持 openai。
+WebSearch = select,"0","1",tag=[联网] 联网搜索,desc=1: 先上网搜索再回答并附来源卡片；0: 不联网（默认）；支持 Responses、Claude 格式（含中转/自定义）以及 DeepSeek deepseek-flash。
 ImageProvider = input,"",tag=[画图] 用哪一家画图,desc=grok；openai；gemini；relay: 用上面中转的地址和密钥；留空表示不画图。密钥用上面对应那一家的。对话模型需要支持工具调用。
 ImageModel = input,"",tag=[画图] 模型名称,desc=留空用默认。用 relay 画图时必填。
 SystemPrompt = input,"",tag=[通用] 系统提示词,desc=留空用内置的。里面不要出现英文双引号。

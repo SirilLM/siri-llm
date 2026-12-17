@@ -321,7 +321,12 @@ export function extractAnnotations(json, out = [], seen = new Set()) {
 	collectOutput(json?.output);
 	if (json?.type === "response.output_text.annotation.added") push(json.annotation);
 	if (json?.type === "response.completed") collectOutput(json.response?.output);
-	if (Array.isArray(json?.content)) for (const block of json.content) collect(block?.citations);
+	if (Array.isArray(json?.content)) {
+		for (const block of json.content) {
+			collect(block?.citations);
+			if (block?.type === "web_search_tool_result") collect(block?.content);
+		}
+	}
 	if (json?.type === "content_block_delta" && json.delta?.type === "citations_delta") push(json.delta.citation);
 	collect(json?.citations);
 	return out;

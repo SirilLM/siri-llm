@@ -357,7 +357,7 @@ export function client(boot) {
 
 	/** 测试结果（概览和模型页共用） */
 	const testResultRow = result => {
-		const meta = [result.ok ? "成功" : "失败", result.ms === undefined ? "" : seconds(result.ms), result.label ? result.label + SEP + result.model : ""].filter(Boolean).join(SEP);
+		const meta = [result.ok ? "成功" : "失败", result.ms === undefined ? "" : seconds(result.ms), result.sources ? result.sources + " 条来源" : "", result.label ? result.label + SEP + result.model : ""].filter(Boolean).join(SEP);
 		return resultRow({ ok: result.ok, meta, body: result.ok ? result.reply || "（模型没有返回内容）" : result.error });
 	};
 
@@ -548,12 +548,13 @@ export function client(boot) {
 					segmented(
 						[
 							{ value: "openai", label: "OpenAI" },
+							{ value: "responses", label: "Responses" },
 							{ value: "anthropic", label: "Claude" },
 						],
 						val("RelayFormat") || "openai",
 						pick => {
 							edit("RelayFormat", pick);
-							renderOne("model");
+							renderPage();
 						},
 					),
 				),
@@ -592,32 +593,62 @@ export function client(boot) {
 			}
 		}
 		const same = item && item.id === chat.id ? "和对话用的是同一把密钥。\n" : "";
-		const searching = item && searchOn() ? "联网搜索打开着，这时不能画图。\n" : "";
+		const searching = item && searchExclusiveOn() ? "联网搜索打开着，这时不能画图。\n" : "";
 		return group("绘图", rows, item ? searching + same + "对话模型需要支持工具调用，才能自己决定要不要画图。\n图片要小于 9 MB。" : "选一家，就能让 Siri 画图。\n画图和对话用同一家的密钥。");
 	};
 
 	// ---------- 联网搜索 ----------
 
-	/** 联网搜索现在是不是打开（含还没保存的修改）。只有对话用 DeepSeek 时才算数 */
-	const searchOn = () => provider().id === "deepseek" && val("WebSearch") === "1";
+	/** 当前对话配置的接口格式（含中转和自定义服务商） */
+	const chatFormat = () => {
+		const item = provider();
+		if (item.relay) return val("RelayFormat") || "openai";
+		if (item.custom) return item.format || "openai";
+		return item.id === "claude" ? "anthropic" : "openai";
+	};
 
-	/** DeepSeek 的联网搜索：开关 + 说明。选了别家服务商时不显示 */
+	/** 当前对话服务商能否开启联网搜索：支持 Responses、Claude 格式以及 DeepSeek；exclusive 表示与画图互斥 */
+	const searchCapability = () => {
+		const item = provider();
+		const format = chatFormat();
+		const model = val(modelName(item)) || item.model || "";
+		if (item.id === "deepseek") return { hint: "只有 deepseek-flash 支持", exclusive: true };
+		if (format === "responses") return { hint: "使用 Responses 原生 web_search", exclusive: false };
+		if (format === "anthropic") {
+			const isGemini = /gemini/i.test(model);
+			return { hint: isGemini ? "经 Claude 接口触发 Google 搜索" : "使用 Claude 原生 web_search", exclusive: isGemini };
+		}
+		return null;
+	};
+
+	/** 联网搜索现在是不是打开（含还没保存的修改） */
+	const searchOn = () => Boolean(searchCapability()) && val("WebSearch") === "1";
+	const searchExclusiveOn = () => Boolean(searchCapability()?.exclusive) && val("WebSearch") === "1";
+
+	/** 联网搜索：开关 + 说明。当前服务商/格式不支持时不显示 */
 	const searchCard = () => {
-		if (provider().id !== "deepseek") return null;
-		const on = searchOn();
+		const cap = searchCapability();
+		if (!cap) return null;
+		const on = val("WebSearch") === "1";
 		return h(
 			"section",
 			{ class: "card" },
 			h(
 				"div",
 				{ class: "card-head" },
-				grow(h("h2", {}, "联网搜索"), h("p", { class: "hint" }, "只有 deepseek-flash 支持")),
+				grow(h("h2", {}, "联网搜索"), h("p", { class: "hint" }, cap.hint)),
 				switchControl(on, "联网搜索", next => {
 					edit("WebSearch", next ? "1" : "0");
 					renderPage();
 				}),
 			),
-			h("div", { class: "explain" }, h("p", { class: "summary" }, "回答前先上网搜索，回答里附上来源卡片。"), h("p", { class: "state" + (on ? " active" : "") }, "打开：这时 Siri 不能画图。"), h("p", { class: "state" + (on ? "" : " active") }, "关闭：只用模型自己的知识回答。")),
+			h(
+				"div",
+				{ class: "explain" },
+				h("p", { class: "summary" }, "回答前先上网搜索，回答里附上来源卡片。"),
+				h("p", { class: "state" + (on ? " active" : "") }, cap.exclusive ? "打开：这时 Siri 不能画图。" : "打开：可与画图同时使用。"),
+				h("p", { class: "state" + (on ? "" : " active") }, "关闭：只用模型自己的知识回答。"),
+			),
 		);
 	};
 

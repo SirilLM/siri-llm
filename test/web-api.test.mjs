@@ -243,6 +243,28 @@ test("test：不写问题就问「只回复：pong」；问题太长会截断；
 	assert.equal(asked[2].length, 2000);
 });
 
+test("test：开启联网搜索时带上 serverTools，并返回来源条数", async t => {
+	const up = await startUpstream((req, res) => {
+		reply(res, {
+			output: [
+				{
+					type: "message",
+					role: "assistant",
+					content: [{ type: "output_text", text: "东京今天小雨 6°C。", annotations: [{ type: "url_citation", url: "https://example.com/wx", title: "天气预报" }] }],
+				},
+			],
+		});
+	});
+	t.after(() => up.close());
+	fresh({ Provider: "relay", RelayURL: `${up.url}/v1`, RelayFormat: "responses", RelayModel: "gpt-6.2-sol", WebSearch: "1" });
+	const res = await api("test", { prompt: "东京今天天气" });
+	assert.equal(res.ok, true);
+	assert.equal(res.reply, "东京今天小雨 6°C。");
+	assert.equal(res.sources, 1);
+	assert.equal(up.requests[0].url, "/v1/responses");
+	assert.deepEqual(up.requests[0].body.tools, [{ type: "web_search" }]);
+});
+
 test("test：模型出错时返回原因并记为失败；配置不完整时不发请求；草稿不合规矩时 400", async t => {
 	const up = await startFakeProvider({ chat: () => ({ status: 401, body: { error: { message: "密钥无效" } } }) });
 	t.after(() => up.close());

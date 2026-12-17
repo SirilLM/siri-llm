@@ -1,7 +1,7 @@
 import { DEFAULT_COMPOSE_PROMPT } from "./compose.mjs";
 import { customProviderId, parseProviderId, readCustom, resolveCustom } from "./custom.mjs";
 import { DEFAULT_VISION_PROMPT } from "./vision.mjs";
-import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "./providers.mjs";
+import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName, resolveServerTools } from "./providers.mjs";
 import { isGeminiURL, normalizeRelayURL } from "./urls.mjs";
 
 export { normalizeRelayURL };
@@ -115,7 +115,8 @@ function resolveImage(args) {
 	const gone = imagenGone(baseURL, model);
 	if (gone) return failed(gone);
 	if (!key && name !== "relay") return failed(`${preset.label} 的密钥（${preset.arg}Key）没填，画图要用它。`);
-	return { ok: true, provider: name, label: preset.label, baseURL, key, model, extra: preset.image.body?.(model) ?? {} };
+	const defaultExtra = !isGeminiURL(baseURL) && /^gpt-image/i.test(model) ? { output_format: "jpeg" } : {};
+	return { ok: true, provider: name, label: preset.label, baseURL, key, model, extra: { ...defaultExtra, ...(preset.image.body?.(model) ?? {}) } };
 }
 
 /**
@@ -135,6 +136,7 @@ function resolveCustomImage(args, id) {
 	if (!model) return failed("画图的模型名称（ImageModel）没填。");
 	const gone = imagenGone(baseURL, model);
 	if (gone) return failed(gone);
+	const defaultExtra = !isGeminiURL(baseURL) && /^gpt-image/i.test(model) ? { output_format: "jpeg" } : {};
 	return {
 		ok: true,
 		provider: customProviderId(id),
@@ -142,7 +144,7 @@ function resolveCustomImage(args, id) {
 		baseURL,
 		key: profile.key,
 		model,
-		extra: {},
+		extra: defaultExtra,
 		...(profile.userAgent && { userAgent: profile.userAgent }),
 		...(Object.keys(profile.headers).length > 0 && { headers: profile.headers }),
 	};
@@ -159,7 +161,7 @@ export const resolveImageConfig = args => resolveImage(args);
  * 内置服务商的地址、格式、模型和密钥。
  * @param {string} name PROVIDERS 里的名称
  * @param {(key: string) => string} text 读取参数
- * @returns {object} 成功时 { ok: true, provider, label, format, baseURL, key, model, vision, site, maxTokensField, thirdParty }（预设带 body 时还有 body；打开了联网搜索且这个模型支持时还有 serverTools）；失败时 { ok: false, error, provider, label, model }
+ * @returns {object} 成功时 { ok: true, provider, label, format, baseURL, key, model, vision, site, maxTokensField, thirdParty }（预设带 body 时还有 body）；失败时 { ok: false, error, provider, label, model }
  */
 function resolveBuiltin(name, text) {
 	const preset = PROVIDERS[name];
@@ -167,7 +169,6 @@ function resolveBuiltin(name, text) {
 	const key = text(`${preset.arg}Key`).replace(/^Bearer\s+/i, "");
 	const failed = error => ({ ok: false, error, provider: name, label: preset.label, model });
 	const body = preset.body?.(model) ?? {};
-	const serverTools = text("WebSearch") === "1" ? (preset.serverTools?.(model) ?? []) : [];
 
 	let baseURL = preset.baseURL;
 	let format = preset.format;
@@ -175,8 +176,8 @@ function resolveBuiltin(name, text) {
 		baseURL = normalizeRelayURL(text("RelayURL"));
 		if (!baseURL) return failed("中转地址（RelayURL）没填，或不是以 http:// 或 https:// 开头。");
 		const raw = text("RelayFormat").toLowerCase() || "openai";
-		if (!["openai", "anthropic", "claude"].includes(raw)) return failed(`RelayFormat 只能填 openai 或 anthropic，现在是「${raw}」。`);
-		format = raw === "openai" ? "openai" : "anthropic";
+		if (!["openai", "responses", "anthropic", "claude"].includes(raw)) return failed(`RelayFormat 只能填 openai、responses 或 anthropic，现在是「${raw}」。`);
+		format = raw === "claude" ? "anthropic" : raw;
 	}
 	if (!model) return failed(`${preset.label} 的模型名称（${preset.arg}Model）没填。`);
 	// 自己部署的中转可能不需要密钥，只有官方服务商必须填
@@ -194,7 +195,6 @@ function resolveBuiltin(name, text) {
 		maxTokensField: preset.maxTokensField,
 		thirdParty: preset.thirdParty === true,
 		...(Object.keys(body).length > 0 && { body }),
-		...(serverTools.length > 0 && { serverTools }),
 	};
 }
 
@@ -202,7 +202,7 @@ function resolveBuiltin(name, text) {
  * 把参数整理成一份可直接用的配置。
  * @param {Record<string, string>} args parseArgument 的结果（再加上设置面板里保存的）
  * @returns {object} 成功时 { ok: true, provider, label, format, baseURL, key, model, vision, site, maxTokensField, thirdParty, maxTokens, timeout, policy, system, composePrompt, visionPrompt, image, accountText }，
- *   自定义服务商还可能有 apiVersion（Azure）、userAgent、headers、body；内置服务商打开联网搜索后还有 serverTools（这时 image 是 null）；
+ *   自定义服务商还可能有 apiVersion（Azure）、userAgent、headers、body；打开联网搜索且当前协议/模型支持时还有 serverTools（与画图互斥时 image 为 null）；
  *   失败时 { ok: false, error, provider?, label?, model? }（面板和 Siri 里直接显示 error）
  */
 export function resolveConfig(args) {
@@ -214,11 +214,12 @@ export function resolveConfig(args) {
 	const base = customId ? resolveCustom(args, customId) : resolveBuiltin(name, text);
 	if (!base.ok) return base;
 
-	// DeepSeek 文档里联网工具不能和别的工具一起用，所以联网搜索打开时不画图
-	const image = base.serverTools ? null : resolveImage(args);
+	const search = text("WebSearch") === "1" ? resolveServerTools(base) : null;
+	const image = search?.exclusive ? null : resolveImage(args);
 	const maxTokens = Number.parseInt(text("MaxTokens"), 10);
 	return {
 		...base,
+		...(search && { serverTools: search.tools }),
 		maxTokens: maxTokens > 0 ? maxTokens : undefined,
 		timeout: Math.min(TIMEOUT.max, Math.max(TIMEOUT.min, Number.parseInt(text("Timeout"), 10) || TIMEOUT.default)),
 		policy: text("Policy") || undefined,

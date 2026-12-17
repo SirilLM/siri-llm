@@ -2,6 +2,25 @@ import { customProviderId, parseProviderId } from "./custom.mjs";
 
 /** DeepSeek 的联网搜索和读链接：由服务商自己执行，请求里只要声明（见 docs/DEVELOPMENT.md） */
 export const DEEPSEEK_WEB_TOOLS = [{ type: "deepseek_web_search" }, { type: "deepseek_read_url" }];
+/** OpenAI Responses 的原生联网搜索工具 */
+export const RESPONSES_WEB_TOOLS = [{ type: "web_search" }];
+/** Anthropic Messages 的原生联网搜索工具（部分兼容中转也可为 Gemini 映射 Google Search） */
+export const ANTHROPIC_WEB_TOOLS = [{ type: "web_search_20250305", name: "web_search", max_uses: 5 }];
+
+/**
+ * 解析当前配置对应的服务端联网搜索工具。
+ * - DeepSeek：仅 deepseek-flash 支持，且不能与客户端工具混用（exclusive: true）
+ * - Responses 格式：原生 web_search，可与画图工具共存
+ * - Claude（anthropic）格式：原生 web_search_20250305；Claude 模型可与画图共存，Gemini 模型走中转 Google Search 时不能混客户端工具（exclusive: true）
+ * @param {{provider:string,format:string,model:string}} cfg 基础配置
+ * @returns {{tools:object[],exclusive:boolean}|null} 服务端工具及是否与客户端工具互斥；不支持时返回 null
+ */
+export function resolveServerTools({ provider, format, model }) {
+	if (provider === "deepseek") return /^deepseek-flash$/i.test(model) ? { tools: DEEPSEEK_WEB_TOOLS, exclusive: true } : null;
+	if (format === "responses") return { tools: RESPONSES_WEB_TOOLS, exclusive: false };
+	if (format === "anthropic") return { tools: ANTHROPIC_WEB_TOOLS, exclusive: /gemini/i.test(model) };
+	return null;
+}
 
 /**
  * 内置服务商表。想再兼容一家，在这里加一行即可（OpenAI 兼容的也可以直接用 relay）。

@@ -14,8 +14,9 @@ export async function testModel(cfg, { text = PING, timeout = cfg.timeout } = {}
 	const started = Date.now();
 	const base = { provider: cfg.provider, model: cfg.model };
 	try {
-		const reply = await callModel(cfg, [{ role: "user", parts: [{ type: "text", text }] }], { timeout });
-		return { ...base, ok: true, ms: Date.now() - started, reply: reply.text.trim() };
+		const reply = await callModel(cfg, [{ role: "user", parts: [{ type: "text", text }] }], { timeout, serverTools: cfg.serverTools });
+		const sources = reply.annotations?.length ?? 0;
+		return { ...base, ok: true, ms: Date.now() - started, reply: reply.text.trim(), ...(sources > 0 && { sources }) };
 	} catch (error) {
 		return { ...base, ok: false, ms: Date.now() - started, error: error?.message ?? String(error) };
 	}
