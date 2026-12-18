@@ -1,3 +1,4 @@
+import { ICONS } from "../src/web-client.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
@@ -117,7 +118,7 @@ test("面板页：令牌正确才给页面；页面带安全响应头，随机�
 	assert.equal(scripts.length, 2, "主题脚本、网页端程序");
 	for (const script of scripts) new vm.Script(script);
 	assert.ok(scripts[0].endsWith("})();"), "主题脚本不带参数");
-	assert.ok(scripts[1].endsWith(`)(${JSON.stringify({ token, app: "Surge" })});`), "页面脚本拿到的是当前令牌和代理工具的名字");
+	assert.ok(scripts[1].endsWith(`)(${JSON.stringify({ token, app: "Surge", icons: ICONS })});`), "页面脚本拿到的是当前令牌和代理工具的名字");
 
 	const again = await call(`${PANEL_PATH}?t=${token}`);
 	assert.notEqual(again.headers["Content-Security-Policy"], page.headers["Content-Security-Policy"], "每次响应的随机数都不同");

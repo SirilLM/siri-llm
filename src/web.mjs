@@ -1,10 +1,12 @@
-import { ENTRY_PATH, OAUTH_HOST, PANEL_PATH } from "./constants.mjs";
+import { ENTRY_PATH, OAUTH_HOST, SIWC_PANEL_HOST, PANEL_PATH } from "./constants.mjs";
 import { complete, log, setLogLevel } from "./log.mjs";
 import { headerOf } from "./headers.mjs";
 import { loadArgs } from "./settings.mjs";
 import { ApiError, handleApi } from "./web-api.mjs";
 import { checkToken, issueToken, randomToken } from "./web-auth.mjs";
 import { pageHeaders, renderNoticePage, renderPanelPage } from "./web-page.mjs";
+
+const PANEL_HOST = globalThis.__SIRI_LLM_SIWC__ === true ? SIWC_PANEL_HOST : OAUTH_HOST;
 
 /** 面板页面调用接口时，在这个请求头里带访问令牌（自定义请求头会让别的网页无法跨站发请求） */
 const TOKEN_HEADER = "x-siri-token";
@@ -18,10 +20,11 @@ const reasonOf = error => error?.message ?? String(error);
  * @returns {{kind:"entry"|"page"|"api"|"missing",token?:string,action?:string}} entry 是「反馈与申诉」页面；page 是面板页面（token 是地址里带的令牌）；api 是面板接口（action 是操作名）
  */
 export function route(url) {
-	const match = /^https:\/\/[^/?#]+(\/[^?#]*)(?:\?([^#]*))?/.exec(url);
+	const match = /^https:\/\/([^/?#]+)(\/[^?#]*)(?:\?([^#]*))?/.exec(url);
 	if (!match) return { kind: "missing" };
-	const [, path, query = ""] = match;
-	if (path === ENTRY_PATH) return { kind: "entry" };
+	const [, host, path, query = ""] = match;
+	if (host === OAUTH_HOST && path === ENTRY_PATH) return { kind: "entry" };
+	if (host !== PANEL_HOST) return { kind: "missing" };
 	if (path === PANEL_PATH) return { kind: "page", token: /(?:^|&)t=([0-9a-f]+)(?:&|$)/.exec(query)?.[1] ?? "" };
 	if (path.startsWith(`${PANEL_PATH}api/`)) return { kind: "api", action: path.slice(PANEL_PATH.length + 4) };
 	return { kind: "missing" };
@@ -35,7 +38,7 @@ const newNonce = () => randomToken(16);
 
 // 在 iOS 设置里点「反馈与申诉」：直接跳到带令牌的面板地址（不缓存，旧令牌不会被浏览器记住）
 function entry() {
-	const url = `https://${OAUTH_HOST}${PANEL_PATH}?t=${issueToken()}`;
+	const url = `https://${PANEL_HOST}${PANEL_PATH}?t=${issueToken()}`;
 	log.info("已跳转到设置面板");
 	return respond(302, { Location: url, "Cache-Control": "no-store" }, "");
 }

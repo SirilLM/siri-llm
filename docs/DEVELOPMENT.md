@@ -115,6 +115,18 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 
 仓库里提交的五个配置文件是用 `SCRIPT_BASE=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist` 构建的。改了代码重新构建、提交前要带上同样的 `SCRIPT_BASE`，否则配置会退回相对路径，从 raw 链接就装不了了。
 
+## 可选的 iPhone Surge 订阅模块
+
+`npm run build` 仍生成常规版。订阅版从 `src/siwc/entry.mjs` 单独打包，生成 `dist/SiriLLM.siwc.js`、`Siri.LLM.LoginOnly.sgmodule` 和 `Siri.LLM.SurgeLogin.sgmodule`。两份模块的所有入口都要指向同一个脚本地址，才能共用 Surge 按脚本路径保存的本机授权。
+
+在有这项改动的分支上运行 `npm ci` 和 `npm test`。`test/siwc-runtime.test.mjs` 用模拟的 OAuth 和模型响应检查打包后的脚本，不需要真实账号。主分支发布时使用以下命令。
+
+```bash
+SCRIPT_BASE=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist npm run build:surge-login
+```
+
+**合并前测试**请把 `SCRIPT_BASE` 换成自己托管该分支脚本的 HTTPS 目录，并使用重新生成的模块。只改模块下载链接不会改变其中的 `script-path`。也可以不设 `SCRIPT_BASE`，把两份模块和脚本放在 Surge 配置目录的同一层。参见[安装与真机验证](SURGE-LOGIN.md)。
+
 ## 没做的想法
 
 - 绘图的额外请求参数：目前已对中转与自定义服务商的 `gpt-image*` 自动带 `output_format: "jpeg"`；其余自定义参数可后续加设置框。

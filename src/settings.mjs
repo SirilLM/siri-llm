@@ -1,6 +1,7 @@
 import { parseArgument } from "./config.mjs";
 import { parseCustomName, parseIds } from "./custom.mjs";
 import { Storage } from "./deps.mjs";
+import { phoneEffortKey, phoneModelKey } from "./siwc/runtime.mjs";
 
 /**
  * 设置面板里保存的设置。键名和模块参数同名，值都是文字。
@@ -23,7 +24,11 @@ export function readSettings() {
  * 当前生效的参数：模块参数，再用面板里保存的设置盖在上面。所有脚本都从这里取配置。
  * @returns {Record<string, string>} 交给 resolveConfig 的参数
  */
-export const loadArgs = () => ({ ...parseArgument(globalThis.$argument), ...readSettings() });
+export function loadArgs() {
+	const args = parseArgument(globalThis.$argument);
+	for (const name of Object.keys(args)) if (name.startsWith(phoneModelKey()) || name.startsWith(phoneEffortKey())) delete args[name];
+	return { ...args, ...readSettings() };
+}
 
 /**
  * 保存设置（调用前要先用 normalizeValues 校验）。

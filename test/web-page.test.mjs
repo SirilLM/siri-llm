@@ -3,7 +3,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import "./surge-global.mjs";
 import { ACTION_NAMES } from "../src/web-api.mjs";
-import { client } from "../src/web-client.mjs";
+import { client, ICONS } from "../src/web-client.mjs";
 import { glass } from "../src/web-glass.mjs";
 import { pageHeaders, renderNoticePage, renderPanelPage } from "../src/web-page.mjs";
 import { STYLE } from "../src/web-style.mjs";
@@ -33,7 +33,7 @@ test("pageHeaders：只放行带本次随机数的样式（和脚本），不允
 	assert.ok(!withScript.includes("unsafe-inline") && !withScript.includes("unsafe-eval") && !withScript.includes("*"));
 });
 
-test("renderPanelPage：一个空的容器 + 一段脚本；脚本就是网页端程序本身，拿到的只有令牌", () => {
+test("renderPanelPage：一个空的容器 + 一段脚本；脚本就是网页端程序本身，运行时数据只有令牌", () => {
 	const html = renderPanelPage({ token: TOKEN, nonce: NONCE });
 	assert.ok(html.startsWith("<!doctype html>"));
 	assert.ok(html.includes('<html lang="zh-CN">'));
@@ -56,7 +56,7 @@ test("renderPanelPage：一个空的容器 + 一段脚本；脚本就是网页�
 		new vm.Script(script[2]);
 	}
 	assert.equal(scripts[0][2], `(${glass.toString()})();`, "第一段：玻璃折射，不带任何参数");
-	assert.equal(scripts[1][2], `(${client.toString()})(${JSON.stringify({ token: TOKEN, app: "Surge" })});`, "第二段：网页端程序，拿到的只有令牌和代理工具的名字");
+	assert.equal(scripts[1][2], `(${client.toString()})(${JSON.stringify({ token: TOKEN, app: "Surge", icons: ICONS })});`, "第二段：静态图标和网页端程序，运行时数据只有令牌和代理工具的名字");
 	assert.ok(!scripts[0][2].replace(glass.toString(), "").includes(NONCE) && !scripts[1][2].replace(client.toString(), "").includes(NONCE), "随机数只在标签属性里");
 	assert.ok(html.indexOf(scripts[0][2]) < html.indexOf(scripts[1][2]), "玻璃折射先运行，网页端程序画出卡片时它已经在监听了");
 });
@@ -112,9 +112,10 @@ test("网页端程序：调用的接口都存在，而且后端的每个接口�
 
 test("网页端程序：自给自足、体积合理、没有 emoji", () => {
 	assert.ok(source.startsWith("function client(boot)"));
+	assert.ok(!/[<>]/.test(JSON.stringify(ICONS)), "静态图标只能包含 SVG 属性数据");
 	assert.ok(source.length < 60_000, `太大了：${source.length}`);
 	assert.ok(!new RegExp(`\\p{Extended_Pictographic}|${String.fromCharCode(0xfe0f)}`, "u").test(source));
 	// 在一个什么都没有的环境里运行：只要引用了模块里的变量，就会在这里报 ReferenceError
 	const sandbox = { document: { getElementById: () => ({ append() {}, replaceChildren() {} }), createElement: () => ({ append() {}, addEventListener() {}, classList: { toggle() {} }, setAttribute() {} }), createElementNS: () => ({ append() {}, setAttribute() {} }) }, fetch: () => new Promise(() => {}), setTimeout, clearTimeout };
-	assert.doesNotThrow(() => vm.runInNewContext(`(${source})({ token: "abc" })`, sandbox));
+	assert.doesNotThrow(() => vm.runInNewContext(`(${source})({ token: "abc", icons: ${JSON.stringify(ICONS)} })`, sandbox));
 });

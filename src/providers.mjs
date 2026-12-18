@@ -21,7 +21,7 @@ export const ANTHROPIC_WEB_TOOLS = [{ type: "web_search_20250305", name: "web_se
  */
 export function resolveServerTools({ provider, format, model }) {
 	if (provider === "deepseek") return /^deepseek-flash$/i.test(model) ? { tools: DEEPSEEK_WEB_TOOLS, exclusive: true } : null;
-	if (format === "responses") return { tools: RESPONSES_WEB_TOOLS, exclusive: false };
+	if (provider === "siwc" || format === "responses") return { tools: RESPONSES_WEB_TOOLS, exclusive: false };
 	if (format === "gemini") return { tools: GEMINI_WEB_TOOLS, exclusive: true };
 	if (format === "anthropic") return { tools: ANTHROPIC_WEB_TOOLS, exclusive: /gemini/i.test(model) };
 	return null;

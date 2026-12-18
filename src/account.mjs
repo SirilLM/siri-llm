@@ -1,9 +1,10 @@
-import { getBalance } from "./balance.mjs";
+import { getBalance, supportsBalance } from "./balance.mjs";
 import { base64ToBytes } from "./bytes.mjs";
-import { resolveConfig } from "./config.mjs";
+import { DEFAULT_ACCOUNT_TEXT, resolveConfig } from "./config.mjs";
 import { isEnabled } from "./features.mjs";
 import { complete, log, setLogLevel } from "./log.mjs";
 import { loadArgs } from "./settings.mjs";
+import { phonePlan } from "./siwc/runtime.mjs";
 
 /** 读不出账号 ID 时用的占位值 */
 const FALLBACK_ID = "0";
@@ -27,10 +28,10 @@ export function accountId(headers) {
 }
 
 /**
- * 按模板生成账号名。模板用「 · 」分成几段，每段里可以放 {provider} {model} {balance}；
+ * 按模板生成账号名。模板用「 · 」分成几段，每段里可以放 {provider} {model} {balance} {account}；
  * 哪一段里有内容为空的占位符，这一段就整段不显示。
  * @param {string} template 如 "{model} · {balance}"
- * @param {{provider?:string,model?:string,balance?:string}} values 各占位符的值
+ * @param {{provider?:string,model?:string,balance?:string,account?:string}} values 各占位符的值
  * @returns {string} 生成的账号名；全部为空时返回空字符串
  */
 export function renderAccountName(template, values) {
@@ -39,7 +40,7 @@ export function renderAccountName(template, values) {
 		.map(segment => {
 			let empty = false;
 			const text = segment.replace(/\{(\w+)\}/g, (_, name) => {
-				const value = values[name] ?? "";
+				const value = Object.hasOwn(values, name) ? values[name] : "";
 				if (!value) empty = true;
 				return value;
 			});
@@ -57,7 +58,10 @@ export function renderAccountName(template, values) {
  */
 export function describeAccount(cfg, balance) {
 	if (!cfg.ok) return `${cfg.label ?? "Siri 大模型"}${SEPARATOR}未配置`;
-	return renderAccountName(cfg.accountText, { provider: cfg.label, model: cfg.model, balance }) || cfg.label;
+	// 完整模块会显式传入旧默认模板，本机订阅没有余额，默认只显示服务商。
+	const phone = cfg.provider === "siwc";
+	const template = phone && (!cfg.accountText || cfg.accountText === DEFAULT_ACCOUNT_TEXT) ? "{provider}" : cfg.accountText;
+	return renderAccountName(template, { provider: cfg.label, model: cfg.model, ...(phone ? { account: cfg.accountLabel } : { balance }) }) || cfg.label;
 }
 
 /**
@@ -74,11 +78,17 @@ export async function run() {
 			return complete({});
 		}
 		const cfg = resolveConfig(args);
-		const name = describeAccount(cfg, cfg.ok ? await getBalance(cfg) : undefined);
-		log.info(`账号信息：${name}`);
-		complete({ response: { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify({ id: accountId(globalThis.$request?.headers), name }) } });
-	} catch (error) {
-		log.error(error?.message ?? error);
+		const name = describeAccount(cfg, cfg.ok && supportsBalance(cfg) ? await getBalance(cfg) : undefined);
+		const id = accountId(globalThis.$request?.headers);
+		const headers = { "Content-Type": "application/json; charset=utf-8" };
+		if (cfg.provider === "siwc") {
+			headers["Cache-Control"] = "no-store";
+			if (cfg.ok) phonePlan?.recordName?.(cfg.accountId, name, id !== FALLBACK_ID);
+		}
+		log.info("已生成设置页账号名");
+		complete({ response: { status: 200, headers, body: JSON.stringify({ id, name }) } });
+	} catch {
+		log.error("设置页账号名生成失败");
 		complete({});
 	}
 }

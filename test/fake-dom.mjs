@@ -1,4 +1,5 @@
 import vm from "node:vm";
+import { ICONS } from "../src/web-client.mjs";
 
 /**
  * 一个够用的假网页环境，用来在 Node 里运行设置面板的网页端程序（src/web-client.mjs）。
@@ -171,7 +172,7 @@ export function createDocument() {
  */
 export function runClient(client, { token, app, document, fetch, globals }) {
 	const source = typeof client === "function" ? client.toString() : client;
-	runPage(`(${source})(${JSON.stringify({ token, app })});`, { document, fetch, globals });
+	runPage(`(${source})(${JSON.stringify({ token, app, icons: ICONS })});`, { document, fetch, globals });
 }
 
 /**

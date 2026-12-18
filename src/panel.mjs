@@ -74,7 +74,7 @@ export function renderPanel(cfg, state, balance) {
 	const test = state.test?.provider === cfg.provider && state.test?.model === cfg.model ? state.test : undefined;
 	const rows = [row("对话", cfg.label ? `${cfg.label}${SEPARATOR}${cfg.model}` : "还没选好服务商")];
 	if (cfg.ok) {
-		rows.push(row("密钥", cfg.key ? maskKey(cfg.key) : "未填（自己搭的中转可以不填）"));
+		rows.push(cfg.provider === "siwc" ? row("订阅", "已授权") : row("密钥", cfg.key ? maskKey(cfg.key) : "未填（自己搭的中转可以不填）"));
 		if (balance) rows.push(row("余额", balance));
 		rows.push(row("绘图", imageLine(cfg.image)));
 	} else {

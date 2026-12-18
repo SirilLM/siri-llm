@@ -3,7 +3,7 @@ import { ARGUMENTS } from "./arguments.mjs";
 import { cachedBalance, getBalance, supportsBalance } from "./balance.mjs";
 import { bytesToBase64 } from "./bytes.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "./compose.mjs";
-import { TIMEOUT, defaultSystemPrompt, maskKey, resolveConfig, resolveImageConfig } from "./config.mjs";
+import { PRIVATE_COMPOSE_PROMPT, TIMEOUT, defaultSystemPrompt, maskKey, resolveConfig, resolveImageConfig } from "./config.mjs";
 import { USER_AGENT } from "./constants.mjs";
 import { CUSTOM_FIELDS, FORMATS, MAX_CUSTOM, TEMPLATES, customName, parseIds, parseProviderId } from "./custom.mjs";
 import { describeFeatures } from "./features.mjs";
@@ -14,6 +14,8 @@ import { describeEntry, describeTest } from "./panel.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "./providers.mjs";
 import { clearSettings, loadArgs, readSettings, saveSettings } from "./settings.mjs";
 import { isSettingName, normalizeValues } from "./settings-rules.mjs";
+import { EFFORTS, commonEfforts } from "./siwc/effort.mjs";
+import { effortField, phoneEffortKey, phoneModelKey, phonePlan } from "./siwc/runtime.mjs";
 import { readState, recordTest, resetStats } from "./state.mjs";
 import { testModel } from "./test-model.mjs";
 import { THINKING_CATALOG } from "./thinking.mjs";
@@ -88,6 +90,22 @@ export function buildView() {
 	const state = readState();
 	const values = {};
 	const secrets = {};
+	const phoneStatus = phonePlan?.status();
+	const saved = Object.keys(readSettings()).filter(name => !name.startsWith(phoneModelKey()) && !name.startsWith(phoneEffortKey()));
+	if (globalThis.__SIRI_LLM_SIWC__ !== false && phoneStatus) {
+		const selected = phoneStatus.activeId && args[phoneModelKey(phoneStatus.activeId)];
+		values.SiwcModel = selected || "auto";
+		if (selected) saved.push("SiwcModel");
+		if (phoneStatus.activeId) {
+			const prefix = phoneEffortKey(phoneStatus.activeId);
+			for (const [key, effort] of Object.entries(args)) {
+				if (!key.startsWith(prefix) || !EFFORTS.includes(effort)) continue;
+				const name = effortField + key.slice(prefix.length);
+				values[name] = effort;
+				saved.push(name);
+			}
+		}
+	}
 	for (const { name, value } of ARGUMENTS) {
 		if (SECRET_NAMES.has(name)) {
 			const key = (args[name] ?? "").replace(/^Bearer\s+/i, "");
@@ -118,10 +136,14 @@ export function buildView() {
 		}
 	}
 
-	const balance = cfg.ok ? cachedBalance(cfg) : undefined;
+	const balanceSupported = cfg.ok && supportsBalance(cfg);
+	const balance = balanceSupported ? cachedBalance(cfg) : undefined;
 	const test = state.test?.provider === cfg.provider && state.test?.model === cfg.model ? state.test : null;
 	const records = Array.isArray(state.history) ? state.history : [];
 	const finished = records.filter(entry => entry.ok === true && typeof entry.ms === "number");
+	const phone = cfg.provider === "siwc";
+	const accountOff = phone && values.EnableAccount === "0";
+	const accountName = accountOff ? "千问原账号" : describeAccount(cfg, balance);
 	const total = (state.ok ?? 0) + (state.fail ?? 0);
 	const stats = {
 		ok: state.ok ?? 0,
@@ -136,9 +158,13 @@ export function buildView() {
 		version: VERSION,
 		values,
 		secrets,
-		saved: Object.keys(readSettings()),
+		saved,
 		providers: describeProviders(),
-		builtin: { plain: defaultSystemPrompt(false), draw: defaultSystemPrompt(true), compose: DEFAULT_COMPOSE_PROMPT, vision: DEFAULT_VISION_PROMPT },
+		...(phoneStatus && { phonePlan: phoneStatus }),
+		builtin: {
+			plain: defaultSystemPrompt(false), draw: defaultSystemPrompt(true), compose: DEFAULT_COMPOSE_PROMPT, vision: DEFAULT_VISION_PROMPT,
+			...(globalThis.__SIRI_LLM_SIWC__ !== false && phoneStatus && { subscriptionPlain: defaultSystemPrompt(false, false), subscriptionCompose: PRIVATE_COMPOSE_PROMPT }),
+		},
 		limits: { timeout: TIMEOUT, custom: MAX_CUSTOM },
 		defaults: { userAgent: USER_AGENT },
 		formats: FORMATS,
@@ -153,8 +179,9 @@ export function buildView() {
 			test: test ? describeTest(test) : "",
 			testOk: test ? test.ok : null,
 			balance: balance ?? null,
-			balanceSupported: cfg.ok && supportsBalance(cfg),
-			accountName: describeAccount(cfg, balance),
+			balanceSupported,
+			accountName,
+			...(phone && { accountDelivery: accountOff ? "off" : !cfg.ok ? "inactive" : phonePlan.nameStatus?.(cfg.accountId, accountName) ?? "pending" }),
 		},
 	};
 }
@@ -165,10 +192,23 @@ export function buildView() {
  * @returns {Record<string, string>} 参数
  * @throws {ApiError} 草稿里有不合规矩的值时
  */
-function draftArgs(values) {
+function draftArgs(values, accountId) {
 	const { values: clean, errors } = normalizeValues(values ?? {});
 	if (errors.length > 0) throw new ApiError(errors.map(item => item.error).join("\n"));
-	return { ...loadArgs(), ...clean };
+	if (globalThis.__SIRI_LLM_SIWC__ !== false) {
+		const efforts = Object.keys(clean).filter(isEffort);
+		if (accountId !== undefined || clean.SiwcModel || efforts.length) checkPhoneAccount(accountId);
+		for (const field of efforts) {
+			clean[phoneEffortKey(accountId, field.slice(effortField.length))] = clean[field];
+			delete clean[field];
+		}
+		if (clean.SiwcModel) {
+			clean[phoneModelKey(accountId)] = clean.SiwcModel;
+			delete clean.SiwcModel;
+		}
+	}
+	const current = loadArgs();
+	return { ...current, ...clean };
 }
 
 /**
@@ -190,17 +230,61 @@ function withPlaceholderModels(args) {
 	return { ...args, ...patch };
 }
 
+const isEffort = name => name.startsWith(effortField);
+
+function effortOptions(rows) {
+	return Object.fromEntries([["auto", commonEfforts(rows)], ...rows.map(({ slug, levels }) => [slug, levels ?? []])]);
+}
+
 /**
  * 保存设置。
  * @param {{set?:Record<string,string>,remove?:string[]}} body set 是改过的项；remove 是要删掉的项（删掉后这一项重新用模块参数）
  * @returns {object} 保存后的面板信息
  * @throws {ApiError} 有不合规矩的值时（一项都不保存）
  */
-function save({ set = {}, remove = [] }) {
+async function save({ set = {}, remove = [], accountId }) {
 	const { values, errors } = normalizeValues(set);
 	if (errors.length > 0) throw new ApiError(errors.map(item => item.error).join("\n"));
 	if (!Array.isArray(remove) || remove.some(name => !isSettingName(name))) throw new ApiError("要恢复的设置项不对。");
+	if (globalThis.__SIRI_LLM_SIWC__ !== false) {
+		if (values.Provider === "siwc" && !remove.includes("Provider")) {
+			const status = phonePlan?.status();
+			if (!status?.accounts.some(account => account.id === status.activeId && account.enabled)) throw new ApiError("请先登录 ChatGPT 并授权本机使用订阅额度。");
+		}
+		const fields = Object.keys(values).filter(isEffort);
+		const reset = remove.filter(isEffort);
+		const changeModel = values.SiwcModel || remove.includes("SiwcModel");
+		if (accountId !== undefined || changeModel || fields.length || reset.length) checkPhoneAccount(accountId);
+		if (changeModel || fields.length || reset.length) {
+			const model = remove.includes("SiwcModel") ? "auto" : values.SiwcModel;
+			const manual = fields.filter(field => values[field] !== "auto" && !reset.includes(field));
+			// 整批校验后再写入。手选模型和强度共用一次最新目录，恢复自动无需网络。
+			if ((model && model !== "auto") || manual.length) {
+				const rows = await availableModels(accountId);
+				if (model && model !== "auto" && !rows.some(row => row.slug === model)) throw new ApiError("当前账号没有这个模型，请重新选择。");
+				const options = effortOptions(rows);
+				for (const field of manual) {
+					const slug = field.slice(effortField.length);
+					if (!Object.hasOwn(options, slug) || !options[slug].includes(values[field])) throw new ApiError("当前模型不支持所选的思考强度，请刷新后重新选择。");
+				}
+			}
+			remove = remove.filter(name => name !== "SiwcModel" && !isEffort(name));
+			if (changeModel) {
+				const key = phoneModelKey(accountId);
+				if (model === "auto") remove.push(key);
+				else values[key] = model;
+				delete values.SiwcModel;
+			}
+			for (const field of new Set([...fields, ...reset])) {
+				const key = phoneEffortKey(accountId, field.slice(effortField.length));
+				if (manual.includes(field)) values[key] = values[field];
+				else remove.push(key);
+				delete values[field];
+			}
+		}
+	}
 	saveSettings({ set: values, remove });
+	if (["EnableAccount", "Provider", "AccountText"].some(key => Object.hasOwn(values, key) || remove.includes(key))) phonePlan?.recordName?.();
 	return buildView();
 }
 
@@ -209,8 +293,8 @@ function save({ set = {}, remove = [] }) {
  * @param {{values?:object,prompt?:string}} body values 是草稿；prompt 是要问的话，不填就问 pong
  * @returns {Promise<object>} { ok, label, model, ms, reply | error }
  */
-async function test({ values, prompt }) {
-	const cfg = resolveConfig(draftArgs(values));
+async function test({ values, prompt, accountId }) {
+	const cfg = resolveConfig(draftArgs(values, accountId));
 	if (!cfg.ok) return { ok: false, error: plain(cfg.error) };
 	const text = typeof prompt === "string" ? prompt.trim().slice(0, 2000) : "";
 	const { reply, sources, ...result } = await testModel(cfg, { ...(text && { text }), timeout: Math.min(cfg.timeout, WAIT.test) });
@@ -223,8 +307,8 @@ async function test({ values, prompt }) {
  * @param {{values?:object,target?:"chat"|"image"}} body values 是草稿；target 是给对话还是给绘图选
  * @returns {Promise<object>} { ok, models, hidden } 或 { ok: false, error }。选对话模型时，名字看起来不是对话的（嵌入、语音、画图……）放在 hidden 里，其余在 models 里；选绘图模型时全在 models 里
  */
-async function models({ values, target }) {
-	const args = withPlaceholderModels(draftArgs(values));
+async function models({ values, target, accountId }) {
+	const args = withPlaceholderModels(draftArgs(values, accountId));
 	let source;
 	if (target === "image") {
 		const image = resolveImageConfig(args);
@@ -237,12 +321,37 @@ async function models({ values, target }) {
 		if (!source.ok) return { ok: false, error: plain(source.error) };
 	}
 	try {
+		if (globalThis.__SIRI_LLM_SIWC__ !== false && source.provider === "siwc") {
+			const rows = await availableModels(source.accountId);
+			const labels = Object.fromEntries(rows.map(row => [row.slug, row.display_name]));
+			const efforts = rows.some(row => row.levels?.length) ? { efforts: effortOptions(rows) } : {};
+			return { ok: true, models: ["auto", ...rows.map(row => row.slug)], hidden: [], labels, ...efforts, accountId: source.accountId };
+		}
 		const { models: all, meta } = await listModelsWithMeta(source, { timeout: WAIT.models });
 		const extra = Object.keys(meta).length > 0 ? { meta } : {};
 		return target === "image" ? { ok: true, models: all, hidden: [], ...extra } : { ok: true, models: all.filter(isChatModel), hidden: all.filter(id => !isChatModel(id)), ...extra };
 	} catch (error) {
 		return { ok: false, error: failureText(error) };
 	}
+}
+
+function checkPhoneAccount(accountId) {
+	const status = phonePlan?.status();
+	if (!accountId || status?.activeId !== accountId || !status.accounts.some(a => a.id === accountId && a.enabled)) {
+		throw new ApiError("ChatGPT 账号已切换或退出，请刷新状态再试。");
+	}
+}
+
+async function availableModels(accountId) {
+	checkPhoneAccount(accountId);
+	let rows;
+	try {
+		rows = await phonePlan.listModels({ timeout: WAIT.models });
+	} catch {
+		throw new ApiError("无法获取当前账号的 ChatGPT 模型，请检查网络与授权后重试。");
+	}
+	checkPhoneAccount(accountId);
+	return rows.filter(row => row.slug !== "auto");
 }
 
 /**
@@ -289,6 +398,7 @@ const ACTIONS = {
 	/** 清掉面板里保存的设置，改回用模块参数（自定义服务商没有模块参数可退，保留） */
 	reset: () => {
 		clearSettings({ keepCustom: true });
+		phonePlan?.recordName?.();
 		return buildView();
 	},
 	/** 清除累计次数、最近一次请求和测试结果 */

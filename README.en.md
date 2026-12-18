@@ -24,6 +24,10 @@ Supports Grok, Claude, GPT, Gemini, DeepSeek, plus OpenAI-compatible and Claude-
 Grok, ChatGPT, Gemini, Claude, DeepSeek, and relays in Responses or Claude format can enable web search, with source cards attached to answers.
 Gemini, ChatGPT, and Grok can edit the photos you send or the image you just drew.
 
+## Optional ChatGPT plan sign-in on iPhone (Surge only)
+
+With an eligible account, you can use a [separate Surge module](docs/SURGE-LOGIN.md) (guide in Chinese) for Q&A, image input, and follow-ups. You can choose a model and reasoning effort and enable web search. Testing sign-in and a single prompt requires no MITM. Siri integration still requires MITM. Enable only one module at a time. The standard installation below keeps its existing API setup.
+
 ## Opening the Settings Panel
 
 After installing and enabling MITM, go to iOS Settings → Qwen → Feedback & Complaints, and the browser will open the settings panel directly.

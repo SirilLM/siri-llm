@@ -22,6 +22,10 @@ export const USER_AGENT = "SiriLLM/1.0 (Surge)";
 const escapeHost = host => host.replaceAll(".", String.raw`\.`);
 const escapePath = path => path.replaceAll("/", String.raw`\/`);
 
+/** 订阅模块使用保留域名。停用拦截时，面板请求不会发送到真实的账号接口。 */
+export const SIWC_PANEL_HOST = "siri-llm.invalid";
+export const subscriptionWebPattern = () => String.raw`^https:\/\/(?:${escapeHost(OAUTH_HOST)}${escapePath(ENTRY_PATH)}(?:\?.*)?|${escapeHost(SIWC_PANEL_HOST)}${escapePath(PANEL_PATH)}.*)$`;
+
 /** http-request 脚本的 pattern（Surge 用逗号分隔参数，所以里面不能出现逗号） */
 export const PATTERNS = {
 	/** 第一次提问发往 /v1/sessions/responses，追问发往 /v1/sessions/<会话号>/responses */

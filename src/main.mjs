@@ -1,7 +1,7 @@
 import { secondsLeft } from "./budget.mjs";
 import { BLANK_REFINEMENTS, composeSystem, splitCompose } from "./compose.mjs";
 import { defaultSystemPrompt, resolveConfig } from "./config.mjs";
-import { FEATURE_NAMES, identifyFeature, isEnabled } from "./features.mjs";
+import { FEATURES, FEATURE_NAMES, identifyFeature, isEnabled } from "./features.mjs";
 import { headerOf } from "./headers.mjs";
 import { IMAGE_TOOL, canEditImages, generateImage, publishImage, sourceImages } from "./image.mjs";
 import { callModel, imageRejected, toolsRejected } from "./llm.mjs";
@@ -10,6 +10,7 @@ import { notify } from "./notify.mjs";
 import { APP, FIX_HINT, PARAMS } from "./platform.mjs";
 import { recallConversation, rememberConversation } from "./session.mjs";
 import { loadArgs } from "./settings.mjs";
+import { phonePlan } from "./siwc/runtime.mjs";
 import { IMAGE_GONE, SIRI_VISION_MODEL_ID, buildComposeBody, buildSiriBody, buildSiriImageBody, deriveSummary, describeShape, detectRequest, newSessionId, parseSiriRequest, sessionIdOf, stripImages, userText } from "./siri.mjs";
 import { recordPass, recordRequest } from "./state.mjs";
 import { noVisionText, visionSummary } from "./vision.mjs";
@@ -49,16 +50,29 @@ const notifyPassThrough = (subtitle, body) => notify("Siri 大模型", subtitle,
  * 读出请求里的消息，并判断是 Siri 对话还是写作工具里的「撰写」（见 detectRequest）。
  * @param {string|object|undefined} raw `$request.body`
  * @param {Record<string, string>|undefined} headers `$request.headers`（里面的 User-Agent 用来认是哪一类功能，见 features.mjs）
- * @returns {{messages:{role:string,parts:object[]}[],mode:"chat"|"compose",contentKey:string,feature:"chat"|"compose"|"vision"}|null} 消息和请求种类；不是预期的格式时返回 null
+ * @param {boolean} local 本机订阅只允许文字和用户内嵌的图片。避免通用解析器静默跳过未知附件。
+ * @returns {{messages:{role:string,parts:object[]}[],mode:"chat"|"compose",contentKey:string,feature:"chat"|"compose"|"vision",invalidAttachment:boolean}|null} 消息和请求种类；不是预期的格式时返回 null
  */
-function readRequest(raw, headers) {
+function readRequest(raw, headers, local) {
 	try {
 		const body = typeof raw === "string" ? JSON.parse(raw) : raw;
-		log.debug("Siri 请求结构：", JSON.stringify(describeShape(body)));
+		if (!local) log.debug("Siri 请求结构：", JSON.stringify(describeShape(body)));
 		const format = { ...detectRequest(body), feature: identifyFeature(headerOf(headers, "user-agent"), body) };
 		// 只有 Siri 的话是语音转写出来的，才需要去掉「问千问」这类唤起说法；写作工具里是打字输入的要求，视觉智能是照片
 		const messages = parseSiriRequest(body, { clean: format.feature === "chat" });
-		return messages.length ? { messages, ...format } : null;
+		const invalidAttachment = local && Array.isArray(body?.input) && body.input.some(item => {
+			const content = item?.message?.content;
+			if (item?.type !== "message") return true;
+			if (typeof content === "string") return false;
+			return !Array.isArray(content) || content.some(part => {
+				if (part?.type === "image_url") {
+					const url = part.image_url?.url;
+					return item.message.role !== "user" || typeof url !== "string" || !/^data:image\/(jpeg|png|webp);base64,/.test(url);
+				}
+				return (part?.type && part.type !== "text") || typeof part?.text !== "string";
+			});
+		});
+		return messages.length || invalidAttachment ? { messages, invalidAttachment, ...format } : null;
 	} catch {
 		return null;
 	}
@@ -75,7 +89,7 @@ function readRequest(raw, headers) {
 async function askModel(cfg, input, { tools, serverTools, system }, left) {
 	const steps = [{ tools, serverTools }];
 	if (tools && serverTools) steps.push({ tools });
-	if (tools || serverTools) steps.push({});
+	if (cfg.provider !== "siwc" && (tools || serverTools)) steps.push({});
 	for (const [index, step] of steps.entries()) {
 		try {
 			return await callModel(cfg, input, { ...step, ...(system !== undefined && { system }), timeout: left() });
@@ -210,13 +224,16 @@ async function converse(cfg, messages, started) {
  * 前文要从自己存的对话里取回来，接在新的话前面；第一次提问就新开一个会话号。
  * @param {string|undefined} url `$request.url`
  * @param {object[]} asked 请求里的内部消息
+ * @param {string} prefix 仅在本地存储中区分订阅账号，不改变返回给 Siri 的会话号
  * @returns {{session:{id:string,resumed:boolean},messages:object[]}} 会话，以及要发给模型的完整消息
  */
-function openSession(url, asked) {
+function openSession(url, asked, prefix) {
 	const id = sessionIdOf(url);
+	// Siri 带回的旧回答没有账号信息。本机订阅仅信任当前账号下保存的前文。
+	if (prefix) asked = asked.slice(asked.map(message => message.role).lastIndexOf("assistant") + 1);
 	if (!id) return { session: { id: newSessionId(), resumed: false }, messages: asked };
 	// 请求里已经带着之前的回答，说明发来的就是完整的对话，不用再接
-	const before = asked.some(message => message.role === "assistant") ? [] : recallConversation(id);
+	const before = asked.some(message => message.role === "assistant") ? [] : recallConversation(prefix + id);
 	const photos = before.flatMap(message => message.parts).filter(part => part.type === "image").length;
 	if (before.length) log.info(`追问：带上前文 ${before.length} 条，照片 ${photos} 张`);
 	else log.warn("追问：没找到这段对话的前文（已过期或没存下来），只按这一句回答");
@@ -237,7 +254,7 @@ function buildBody({ mode, feature, contentKey, outcome, messages, continueUrl, 
 
 /**
  * http-request 脚本入口：拦下 Siri 发往千问的请求，改调你配置的模型，再按千问的格式把结果交给 Siri。
- * 任何环节出错都保证只调用一次 `$done`：看不懂的请求原样放行（同时弹一条通知），其余错误显示在 Siri 的回答里。
+ * 任何环节出错都保证只调用一次 `$done`。本机订阅只放行用户明确关闭的功能。
  * @returns {Promise<void>} `$done` 被调用后结束
  */
 export async function run() {
@@ -247,11 +264,21 @@ export async function run() {
 		finished = true;
 		complete(payload);
 	};
+	const block = status => finish({ response: { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }, body: JSON.stringify({ error: "本机订阅处理失败，请求未转交千问。" }) } });
+	let local = Boolean(phonePlan);
 	try {
 		const args = loadArgs();
+		local = args.Provider?.trim().toLowerCase() === "siwc";
 		setLogLevel(args.LogLevel);
-		const request = readRequest(globalThis.$request?.body, globalThis.$request?.headers);
+		const request = readRequest(globalThis.$request?.body, globalThis.$request?.headers, local);
 		if (!request) {
+			if (local) {
+				const agent = headerOf(globalThis.$request?.headers, "user-agent").trim();
+				const feature = FEATURES.find(item => item.userAgent?.test(agent))?.id;
+				if (!feature || isEnabled(args, feature)) return block(400);
+				recordPass(feature);
+				return finish({});
+			}
 			log.warn("请求体不是预期的 Siri 格式，已原样放行");
 			notifyPassThrough("请求格式看不懂，已交给千问", lines("这条请求不是预期的 Siri 对话，没有用你的模型。", "把日志等级调到 DEBUG 再问一次，日志里会有请求的结构。"));
 			return finish({});
@@ -263,10 +290,14 @@ export async function run() {
 			recordPass(feature);
 			return finish({});
 		}
-		const { session, messages } = openSession(globalThis.$request?.url, request.messages);
 		const cfg = resolveConfig(args);
+		const prefix = local ? `siwc/${cfg.accountId ?? "signed-out"}/` : "";
+		const { session, messages } = openSession(globalThis.$request?.url, request.messages, prefix);
 		const started = Date.now();
-		const outcome = cfg.ok ? await (mode === "compose" ? compose : feature === "vision" ? see : converse)(cfg, messages, started) : { ok: false, kind: "text", text: lines("还没配置好", `原因：${cfg.error}`, `处理：${FIX_HINT}`), error: cfg.error };
+		let outcome;
+		if (!cfg.ok) outcome = { ok: false, kind: "text", text: lines("还没配置好", `原因：${cfg.error}`, `处理：${FIX_HINT}`), error: cfg.error };
+		else if (request.invalidAttachment) outcome = failure(cfg, "本机订阅仅接受文字和内嵌的 JPEG、PNG 或静态 WebP 图片，请重新选择附件。");
+		else outcome = await (mode === "compose" ? compose : feature === "vision" ? see : converse)(cfg, messages, started);
 		const ms = Date.now() - started;
 		recordRequest({ ok: outcome.ok, kind: outcome.kind, feature, provider: cfg.provider, label: cfg.label, model: cfg.model, ms, chars: outcome.text.length, error: outcome.error });
 		log.info(`${outcome.kind === "image" ? "绘图" : ACTION[feature]} ${cfg.label ?? "-"} ${cfg.model ?? "-"} ${outcome.ok ? "成功" : `失败：${outcome.error}`} · ${ms} 毫秒 · ${outcome.text.length} 字`);
@@ -276,13 +307,14 @@ export async function run() {
 			const talk = cfg.vision ? messages : stripImages(messages, IMAGE_GONE);
 			const assistantParts = [{ type: "text", text: outcome.text }];
 			if (outcome.kind === "image" && outcome.image?.id) assistantParts.push({ type: "image_ref", id: outcome.image.id, mime: outcome.image.mime });
-			rememberConversation(session.id, [...talk, { role: "assistant", parts: assistantParts }]);
+			rememberConversation(prefix + session.id, [...talk, { role: "assistant", parts: assistantParts }]);
 		}
 
-		const continueUrl = cfg.site || FALLBACK_SITE;
+		const continueUrl = cfg.site || (local ? "https://chatgpt.com" : FALLBACK_SITE);
 		const body = buildBody({ mode, feature, contentKey, outcome, messages, continueUrl, session });
 		finish({ response: { status: 200, headers: SSE_HEADERS, body } });
 	} catch (error) {
+		if (local) return block(500);
 		log.error(reasonOf(error));
 		// 已经交出响应之后才出的错，请求并没有放行，不用通知
 		if (!finished) notifyPassThrough("脚本出错，请求已交给千问", lines(`原因：${safeReason(error)}`, `详细情况看 ${APP} 的日志。`));

@@ -24,6 +24,10 @@ Surge、Loon、Quantumult X、Stash、Shadowrocket 通用：把 Siri 的通用�
 Grok、ChatGPT、Gemini、Claude、DeepSeek，以及 Responses、Claude 格式的中转可以打开联网搜索，回答附来源卡片。
 Gemini、ChatGPT 和 Grok 可以基于你发来的照片或刚画的图改图。
 
+## 在 iPhone 上用 ChatGPT 订阅（仅 Surge，可选）
+
+符合条件的账号可以用[独立订阅模块](docs/SURGE-LOGIN.md)在手机上登录，支持问答、识图、追问和按需联网，也能选择模型和思考强度。只测登录和一次问答无需 MITM，接管 Siri 仍需 MITM。请按链接里的步骤安装，同时只开一个模块。下面的常规版继续使用原来的 API 配置。
+
 ## 打开方法
 
 装好并开启 MITM 后，打开 iOS 设置 → 千问 → 反馈与申诉，浏览器会直接打开设置面板。

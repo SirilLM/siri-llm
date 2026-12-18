@@ -3,6 +3,7 @@ import { fetch, wait } from "./deps.mjs";
 import { headerOf } from "./headers.mjs";
 import { log } from "./log.mjs";
 import { describeNow } from "./now.mjs";
+import { isSubscription, phonePlan } from "./siwc/runtime.mjs";
 import { DEFAULT_AZURE_VERSION } from "./urls.mjs";
 
 export const ANTHROPIC_VERSION = "2023-06-01";
@@ -503,8 +504,17 @@ export function stripThinking(text) {
  * @throws {UpstreamError} 网络失败、非 2xx、上游报错时，message 是可直接给用户看的中文
  */
 export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeout, tools, serverTools, now = new Date(), system = cfg.system } = {}) {
-	// 每次请求都在系统提示词最后附上手机上的当前时间（见 src/now.mjs）
-	const request = buildRequest(cfg, `${system}\n\n${describeNow(now)}`, messages, { ...(maxTokens !== undefined && { maxTokens }), tools, serverTools });
+	// 订阅请求不附带设备的本地时间、农历和时区。其他服务商保留原行为。
+	const clock = isSubscription(cfg.provider) ? "未提供设备日期、时间和时区。若回答需要当地时间，请先询问用户所在城市。" : describeNow(now);
+	if (cfg.provider === "siwc") {
+		if (!cfg.accountId || phonePlan?.status().activeId !== cfg.accountId) throw new UpstreamError("ChatGPT 账号已切换或退出，请重新提问。");
+		// 只传开关，绝不转发调用方提供的工具定义、搜索位置或额外请求头。
+		const webSearch = Boolean(serverTools?.length);
+		if (tools?.length || (webSearch && (!cfg.serverTools?.length || serverTools.length !== 1 || serverTools[0]?.type !== "web_search"))) throw new UpstreamError("本机订阅只允许已开启的联网搜索工具。");
+		if (messages.some(m => m.parts.some(p => p.type !== "text" && (m.role !== "user" || p.type !== "image" || !p.data || !p.mime)))) throw new UpstreamError("附件无效，请使用 JPEG、PNG 或静态 WebP 图片。");
+		return phonePlan.ask({ model: cfg.model, effort: cfg.effort, system: `${system}\n\n${clock}`, messages, timeout, webSearch });
+	}
+	const request = buildRequest(cfg, `${system}\n\n${clock}`, messages, { ...(maxTokens !== undefined && { maxTokens }), tools, serverTools });
 	let response;
 	try {
 		response = await fetchWithRetry({ url: request.url, method: "POST", headers: request.headers, body: request.body, timeout, ...(cfg.policy && { policy: cfg.policy }) });

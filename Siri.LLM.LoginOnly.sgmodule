@@ -1,0 +1,8 @@
+#!name = Siri 大模型 · 本机登录测试
+#!desc = 用 Safari 打开 http://127.0.0.1:6152/siri-llm/ 进行 ChatGPT 登录和单次测试。无需解密。不会接管 Siri。请关闭局域网代理共享。
+#!version = 1.7.0-siwc.1
+#!category = 测试
+
+[Script]
+SiriLLM.local = type=http-request, pattern=^http:\/\/127\.0\.0\.1:6152\/siri-llm\/(?:action)?$, requires-body=1, max-size=2048, timeout=60, engine=webview, script-path=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist/SiriLLM.siwc.js
+SiriLLM.callback = type=http-request, pattern=^http:\/\/127\.0\.0\.1:6152\/auth\/callback\?(?:check=siri_llm_[\w-]+|(?:[^#]*&)?state=siri_llm_[\w-]+(?:&[^#]*)?)$, timeout=45, engine=webview, script-path=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist/SiriLLM.siwc.js

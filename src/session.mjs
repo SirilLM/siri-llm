@@ -86,3 +86,16 @@ export function rememberConversation(id, messages, now = Date.now()) {
 		return false;
 	}
 }
+
+/** 退出本机订阅时，只清除该账号的临时对话和照片。其他服务商与已保存的其他账号不受影响。 */
+export function forgetSubscriptionHistory(accountId) {
+	if (typeof accountId !== "string" || !/^[\w-]+$/.test(accountId)) return false;
+	try {
+		const entries = Object.entries(readSessions());
+		const rest = entries.filter(([id]) => !id.startsWith(`siwc/${accountId}/`));
+		if (rest.length < entries.length) save(rest);
+		return true;
+	} catch {
+		return false;
+	}
+}

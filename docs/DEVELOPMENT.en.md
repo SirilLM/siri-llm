@@ -115,6 +115,18 @@ The icon in configs is fixed to `ICON` in `src/module.mjs`, i.e. the repo's `ico
 
 The five config files committed in the repo were built with `SCRIPT_BASE=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist`. After changing code and rebuilding, include the same `SCRIPT_BASE` before committing, otherwise configs fall back to relative paths and cannot be installed from raw links.
 
+## Optional ChatGPT plan sign-in for Surge on iPhone
+
+`npm run build` still produces the standard packages. The separate build bundles `src/siwc/entry.mjs` into `dist/SiriLLM.siwc.js` and writes `Siri.LLM.LoginOnly.sgmodule` and `Siri.LLM.SurgeLogin.sgmodule`. All hooks in both modules must use the same script URL because Surge stores the local authorization by script path.
+
+Run `npm ci` and `npm test` on the branch with these changes. The bundled-script tests in `test/siwc-runtime.test.mjs` use mock OAuth and model responses and need no real account. For the upstream main branch, build the modules with the following command.
+
+```bash
+SCRIPT_BASE=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist npm run build:surge-login
+```
+
+**Before the PR merges**, replace `SCRIPT_BASE` with the HTTPS directory hosting your branch’s script and install the regenerated modules. Changing only the module download URL leaves the embedded `script-path` unchanged. For local testing, omit `SCRIPT_BASE` and place both modules and the script together in Surge’s configuration directory. See the [iPhone test guide](SURGE-LOGIN.md) (Chinese).
+
 ## Unimplemented Ideas
 
 - Extra image-generation request parameters: `gpt-image*` for relays and custom providers already automatically sends `output_format: "jpeg"`; other custom parameters could get a settings field later.

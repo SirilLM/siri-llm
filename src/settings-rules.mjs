@@ -1,5 +1,7 @@
 import { IMAGE_PROVIDERS, TIMEOUT, normalizeRelayURL } from "./config.mjs";
 import { FORMATS, MAX_CUSTOM, TOKEN_FIELDS, VISION_MODES, isCustomId, parseBody, parseCustomName, parseHeaders, parseProviderId } from "./custom.mjs";
+import { EFFORTS } from "./siwc/effort.mjs";
+import { effortField } from "./siwc/runtime.mjs";
 import { FEATURES } from "./features.mjs";
 import { PROVIDERS, resolveProviderName } from "./providers.mjs";
 
@@ -208,12 +210,19 @@ const CUSTOM_RULES = {
  * @returns {((raw: string) => {value:string}|{error:string})|undefined} 规则；不认识的设置项返回 undefined
  */
 function ruleOf(name) {
+	if (typeof name !== "string") return undefined;
+	if (globalThis.__SIRI_LLM_SIWC__ !== false && PROVIDERS.siwc) {
+		if (name.startsWith(effortField) && /^[\w.-][\w.:-]{0,127}$/.test(name.slice(effortField.length))) {
+			return raw => raw === "auto" || EFFORTS.includes(raw) ? ok(raw) : fail("请选择有效的思考强度。");
+		}
+	}
+	if (name === "SiwcModel" && PROVIDERS.siwc) return raw => /^[\w.-][\w.:-]{0,127}$/.test(raw) ? ok(raw) : fail("请从本机订阅列表选择模型。");
 	if (Object.hasOwn(RULES, name)) return RULES[name];
 	const custom = parseCustomName(name);
 	return custom ? CUSTOM_RULES[custom.field] : undefined;
 }
 
-/** 面板里可以保存的固定设置项（和模块参数同名，另外加上自定义服务商的编号清单 CustomIds） */
+/** 面板里可以保存的固定设置项（含自定义服务商编号清单） */
 export const SETTING_NAMES = Object.freeze(Object.keys(RULES));
 
 /**
