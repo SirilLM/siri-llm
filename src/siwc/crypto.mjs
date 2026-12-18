@@ -6,7 +6,6 @@ import { base64ToBytes, bytesToBase64 } from "../bytes.mjs";
 // 仅信任 OpenAI 的固定签发方和公钥集，绝不读取令牌自行指定的密钥或下载地址。
 // https://auth.openai.com/.well-known/openid-configuration
 const ISSUER = "https://auth.openai.com";
-const JWKS = ISSUER + "/.well-known/jwks.json";
 const base64url = bytes => bytesToBase64(bytes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 const utf8 = value => new TextEncoder().encode(value);
 
@@ -43,7 +42,7 @@ function decodeObject(value) {
 
 async function verificationKey(request, kid) {
 	const response = await request({
-		method: "GET", url: JWKS, headers: { Accept: "application/json" }, timeout: 8,
+		method: "GET", url: ISSUER + "/.well-known/jwks.json", headers: { Accept: "application/json" }, timeout: 8,
 		redirection: false, "auto-redirect": false, "auto-cookie": false,
 	});
 	check(response.status === 200 && typeof response.body === "string" && response.body.length <= 262144);

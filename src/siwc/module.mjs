@@ -2,7 +2,7 @@ import { PATTERNS, SIWC_PANEL_HOST, subscriptionWebPattern } from "../constants.
 import { renderModule } from "../module.mjs";
 import { CALLBACK_PATTERN, LOCAL_PATTERN } from "./host.mjs";
 
-export const VERSION = "1.7.0-siwc.1";
+export const VERSION = "1.7.0-siwc.2";
 export const FILE = "SiriLLM.siwc.js";
 
 export function modules(scriptBase = "") {
@@ -21,7 +21,7 @@ export function modules(scriptBase = "") {
 		.replace(PATTERNS.web, subscriptionWebPattern())
 		.replace("hostname = %APPEND% ", "hostname = %APPEND% " + SIWC_PANEL_HOST + ", ")
 		.replace(/^#!name = .*/m, "#!name = Siri 大模型 · 本机订阅测试")
-		.replace(/^#!desc = /m, "#!desc = 本机订阅支持按账号及模型设置思考强度、识图、带图追问、按需搜索和自定义账号名。先停用其他版本。登录入口 http://127.0.0.1:6152/siri-llm/ 。Siri 接管需要原项目的 HTTPS 解密。\\n")
+		.replace(/^#!desc = /m, "#!desc = 本机订阅支持按账号及模型设置思考强度、识图、带图追问、按需搜索、自定义账号名和可选的独立绘图桥接。先停用其他版本。登录入口 http://127.0.0.1:6152/siri-llm/ 。Siri 接管需要原项目的 HTTPS 解密。\\n")
 		.replace("├ openai: ChatGPT（OpenAI）", "├ openai: ChatGPT（OpenAI API）\\n    ├ siwc: ChatGPT 订阅（在设置面板登录）")
 		.replace("显示「模型名 · 余额」（默认）", "显示自定名称（本机订阅默认显示服务商）")
 		.replace("目前只有 DeepSeek 能查余额。", "本机订阅可用 {account} 显示脱敏账号别名。只有 DeepSeek 能查余额。")

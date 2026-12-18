@@ -154,6 +154,12 @@ export function client(boot) {
 
 	// 改回原值即撤销编辑，留空不动已有密钥。
 	const edit = (name, value) => {
+		if (name === "Provider") ui.bridge = null;
+		if (globalThis.__SIRI_LLM_SIWC__ !== false && ui.bridge && (name === "ImageBridgeURL" || name === "ImageBridgeKey")) {
+			ui.bridge.result = null;
+			ui.bridge.changed = true;
+			slots.get("image")?.querySelector(".result")?.remove();
+		}
 		if (isSecret(name) ? value === "" : value === saved(name)) delete draft[name];
 		else draft[name] = value;
 		syncBar();
@@ -266,6 +272,7 @@ export function client(boot) {
 						danger: true,
 						onclick: () => {
 							draft[keyName(item)] = "";
+							if (globalThis.__SIRI_LLM_SIWC__ !== false && item.arg === "ImageBridge") ui.bridge = null;
 							syncBar();
 							renderOne(cardId);
 						},
@@ -654,6 +661,51 @@ export function client(boot) {
 	};
 
 	const imageCard = () => {
+		// 换号或切换服务商后，丢弃旧请求的结果。
+		if (globalThis.__SIRI_LLM_SIWC__ !== false && phone()) {
+			const on = val("ImageBridgeEnabled") === "1";
+			const action = switchControl(on, "绘图桥接", next => {
+				edit("ImageBridgeEnabled", next ? "1" : "0");
+				ui.bridge = null;
+				renderOne("image");
+			});
+			const head = { title: "绘图桥接", action, hint: "画图和改图使用桥接机的 Codex 订阅额度。普通问答、识图不经过桥接。" };
+			if (!on) return card(head);
+			const item = { arg: "ImageBridge" };
+			const state = (ui.bridge ??= { text: "" });
+			const run = async operation => {
+				if (state.busy || state !== ui.bridge) return;
+				state.busy = operation;
+				state.changed = false;
+				state.result = null;
+				renderOne("image");
+				const result = await api("draw", { values: draft, ...phoneContext(), prompt: state.text, operation });
+				if (state !== ui.bridge) return;
+				state.busy = "";
+				if (!state.changed) state.result = result;
+				renderOne("image");
+			};
+			const control = (text, operation) => button({ text, primary: operation === "generate", busy: state.busy === operation, disabled: state.busy || testDisabled(), onclick: () => run(operation) });
+			const rows = [
+				textRow({ title: "桥接地址", name: "ImageBridgeURL", placeholder: "https://example.com:8443" }),
+				secretRow("配对密钥", item),
+				clearKeyRow(item, "image"),
+				actionRow(control("测试桥接", "check")),
+				areaRow({ value: state.text, placeholder: "画什么，不填就画一只小企鹅", rows: 2, oninput: event => (state.text = event.target.value) }),
+				actionRow(control("画一张试试", "generate"), control("查看最近一张", "latest")),
+			];
+			const result = state.result;
+			if (state.busy) rows.push(wait(state.busy === "check" ? "正在测试连接，不会画图。" : "正在等待图片，最多 45 秒。"));
+			else if (result?.checked) rows.push(resultRow({ ok: true, meta: "桥接已连接", body: "本次只测试连接，没有画图。" }));
+			else if (result?.pending) rows.push(resultRow({ ok: true, meta: "正在绘制", body: "稍后点「查看最近一张」，无需重新生成。" }));
+			else if (result) rows.push(imageResultRow(result));
+			return card(head, list(rows), foot(
+				(testDisabled() ? "请先登录本机订阅并刷新状态。\n" : "") +
+				"只填 HTTPS 域名和可选端口。换地址后请重新填写 43 位配对密钥，测试通过再保存。\n" +
+				"对 Siri 说「画一张…」「改图…」或「查看刚才的图」。改图只发送本次附件或上一张生成图。桥接保留结果 15 分钟。"
+			));
+		}
+
 		const item = imageProvider();
 		if (phone()) return null;
 		const chat = provider();
@@ -1042,7 +1094,7 @@ export function client(boot) {
 			syncBar();
 			return toast(result.error, "bad");
 		}
-		if (accountChanged(result)) ui.catalog = null;
+		if (accountChanged(result)) ui.catalog = ui.bridge = null;
 		const renamed = result.status?.accountDelivery === "pending" && (Object.hasOwn(draft, "AccountText") || Object.hasOwn(draft, "EnableAccount"));
 		view = result;
 		draft = {};
@@ -1054,6 +1106,7 @@ export function client(boot) {
 	}
 
 	function discard() {
+		ui.bridge = null;
 		draft = {};
 		ui.promptMode = {};
 		renderPage();
@@ -1075,7 +1128,7 @@ export function client(boot) {
 			// 换号或撤销授权时清掉旧账号的模型选择和测试结果。
 			if (accountChanged(result)) {
 				for (const name of Object.keys(draft).filter(phoneField)) delete draft[name];
-				ui.catalog = null;
+				ui.catalog = ui.bridge = null;
 				if (ui.sheet?.phone) closeSheet();
 				ui.testResult = null;
 				syncBar();
@@ -1145,6 +1198,7 @@ export function client(boot) {
 		if (!(await ask("恢复为" + source.name, "清掉面板里保存的设置，" + source.reset + "？\n自定义服务商会保留。", { confirm: "恢复", danger: true }))) return;
 		const result = await api("reset");
 		if (!result.ok) return toast(result.error, "bad");
+		ui.bridge = null;
 		view = result;
 		draft = {};
 		ui.promptMode = {};

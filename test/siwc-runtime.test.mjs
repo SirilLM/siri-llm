@@ -28,7 +28,7 @@ function idToken(nonce) {
 	return payload + "." + sign("sha256", Buffer.from(payload), privateKey).toString("base64url");
 }
 
-function setup(respondToModel) {
+function setup(respondToModel, bridge) {
 	const s = createSurge(), logs = [], calls = [], visible = [];
 	let nonce, token = "", ticket = "";
 	function respond(opts) {
@@ -52,6 +52,10 @@ function setup(respondToModel) {
 		throw new Error("未预期的外部请求");
 	}
 	function http(opts, cb) {
+		if (bridge && opts.url.startsWith("https://images.example.org:8443/")) {
+			const { status, data } = bridge(opts);
+			return cb(null, { status }, JSON.stringify(data));
+		}
 		const result = respond(opts);
 		cb(null, { status: 200 }, typeof result === "string" ? result : JSON.stringify(result));
 	}
@@ -419,4 +423,58 @@ test("本机订阅退出时只清除本账号的照片和前文，保留其他�
 	const result = JSON.parse((await f.action({ kind: "logout", accountId: id })).body);
 	assert.ok(result.status.historyCleared);
 	assert.deepEqual(JSON.parse(f.s.store.get(key)), others);
+});
+
+test("发布入口仅明确口令走独立绘图，问答、联网、视觉、前文和两端凭据均隔离", async () => {
+	const origin = "https://images.example.org:8443", key = "M".repeat(43);
+	const b64 = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACAQMAAABIeJ9nAAAAA1BMVEUAAIBKwr76AAAADElEQVQI12NgYGAAAAAEAAEnNCcKAAAAAElFTkSuQmCC";
+	const photo = { type: "image_url", image_url: { url: "data:image/png;base64," + b64 } };
+	const paths = [], bodies = [];
+	const f = setup(null, opts => {
+		const body = JSON.parse(opts.body);
+		const path = opts.url.split("/").at(-1);
+		paths.push(path);
+		bodies.push(body);
+		assert.equal(opts.url, origin + "/siri-image/v1/" + path);
+		assert.equal(opts.headers.Authorization, "Bearer " + key);
+		assert.equal(opts["auto-redirect"], false);
+		assert.equal(opts["auto-cookie"], false);
+		assert.equal(opts.insecure, false);
+		assert.doesNotMatch(opts.body, /secret-original|secret-new|question|前文/);
+		if (path === "check") return { status: 200, data: { ok: true } };
+		assert.match(body.id, /^[0-9a-f]{32}$/);
+		if (path === "jobs") return { status: 202, data: { status: "pending", id: body.id } };
+		return { status: 200, data: { status: "done", id: body.id, mime: "image/png", b64 } };
+	});
+	const accountId = await f.login();
+	const draft = { Provider: "siwc", WebSearch: "1", ImageBridgeEnabled: "1", ImageBridgeURL: origin, ImageBridgeKey: key };
+	const view = await f.save(draft, accountId);
+	assert.equal(view.config.label, "ChatGPT 订阅");
+	assert.equal(view.config.image.label, "绘图桥接");
+	assert.equal(view.values.ImageBridgeKey, undefined);
+	assert.deepEqual(view.secrets.ImageBridgeKey, { hint: "" });
+	assert.equal((await f.panelApi("draw", { operation: "check", accountId })).checked, true);
+	const ask = (text, ...parts) => f.ask(siriBody([{ type: "text", text }, ...parts]));
+	const reply = await ask("前文，画一张是什么意思？");
+	assert.equal(reply.json.content, "OK");
+	await ask("识别图片", photo);
+	await f.ask(visionBody([photo]), AGENTS.vision);
+	assert.deepEqual(paths, ["check"]);
+	const gen = await ask("请帮我画一张蓝鲸");
+	assert.match(JSON.stringify(gen.frames), /image_generator_image/);
+	assert.equal(bodies[1].prompt, "蓝鲸");
+	assert.deepEqual(Object.keys(bodies[1]).sort(), ["id", "prompt"]);
+	assert.deepEqual(paths, ["check", "jobs", "result"]);
+	const query = await ask("查看刚才的图");
+	assert.match(JSON.stringify(query.frames), /image_generator_image/);
+	assert.equal(bodies.at(-1).id, bodies[1].id);
+	await ask("改图，给它加上帽子");
+	assert.deepEqual(bodies.at(-2).image, { mime: "image/png", data: b64 });
+	assert.equal(bodies.at(-2).prompt, "给它加上帽子");
+	const n = paths.length;
+	await ask("改图：加月亮", photo);
+	assert.deepEqual(paths.slice(n), ["jobs", "result"]);
+	assert.equal((await f.panelApi("draw", { accountId, operation: "latest" })).b64, b64);
+	assert.ok(f.sent().every(sent => !JSON.stringify(sent).includes(key) && !JSON.stringify(sent).includes("帽子")));
+	assert.ok(!JSON.stringify([...f.logs, ...f.visible]).includes(key));
 });

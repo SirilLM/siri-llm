@@ -14,8 +14,9 @@ import { describeEntry, describeTest } from "./panel.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "./providers.mjs";
 import { clearSettings, loadArgs, readSettings, saveSettings } from "./settings.mjs";
 import { isSettingName, normalizeValues } from "./settings-rules.mjs";
+import { runImageJob } from "./siwc/image-bridge.mjs";
 import { EFFORTS, commonEfforts } from "./siwc/effort.mjs";
-import { effortField, phoneEffortKey, phoneModelKey, phonePlan } from "./siwc/runtime.mjs";
+import { effortField, normalizeImageOrigin, phoneEffortKey, phoneModelKey, phonePlan } from "./siwc/runtime.mjs";
 import { readState, recordTest, resetStats } from "./state.mjs";
 import { testModel } from "./test-model.mjs";
 import { THINKING_CATALOG } from "./thinking.mjs";
@@ -91,7 +92,12 @@ export function buildView() {
 	const values = {};
 	const secrets = {};
 	const phoneStatus = phonePlan?.status();
-	const saved = Object.keys(readSettings()).filter(name => !name.startsWith(phoneModelKey()) && !name.startsWith(phoneEffortKey()));
+	if (globalThis.__SIRI_LLM_SIWC__ !== false && phonePlan) {
+		values.ImageBridgeEnabled = args.ImageBridgeEnabled === "1" ? "1" : "0";
+		values.ImageBridgeURL = args.ImageBridgeURL || "";
+		secrets.ImageBridgeKey = args.ImageBridgeKey ? { hint: "" } : null;
+	}
+	const saved = Object.keys(readSettings()).filter(name => !name.startsWith(phoneModelKey()) && !name.startsWith(phoneEffortKey()) && (phonePlan || !name.startsWith("ImageBridge")));
 	if (globalThis.__SIRI_LLM_SIWC__ !== false && phoneStatus) {
 		const selected = phoneStatus.activeId && args[phoneModelKey(phoneStatus.activeId)];
 		values.SiwcModel = selected || "auto";
@@ -186,6 +192,14 @@ export function buildView() {
 	};
 }
 
+/** 更换地址时必须重新配对，防止模型列表、测试或保存后把原密钥转发给另一台机器。 */
+function checkPairing(current, set, remove = []) {
+	if (globalThis.__SIRI_LLM_SIWC__ !== false && current.ImageBridgeKey && !Object.hasOwn(set, "ImageBridgeKey") && !remove.includes("ImageBridgeKey")) {
+		const after = remove.includes("ImageBridgeURL") ? "" : set.ImageBridgeURL ?? current.ImageBridgeURL;
+		if (normalizeImageOrigin(current.ImageBridgeURL) !== normalizeImageOrigin(after)) throw new ApiError("绘图桥接地址已变更，请重新填写配对密钥或清除原密钥。");
+	}
+}
+
 /**
  * 把面板里还没保存的修改盖在当前设置上，得到「现在保存会是什么样」的参数。
  * @param {unknown} values 草稿：名称 → 用户填的文字
@@ -208,6 +222,7 @@ function draftArgs(values, accountId) {
 		}
 	}
 	const current = loadArgs();
+	checkPairing(current, clean);
 	return { ...current, ...clean };
 }
 
@@ -283,6 +298,7 @@ async function save({ set = {}, remove = [], accountId }) {
 			}
 		}
 	}
+	checkPairing(readSettings(), values, remove);
 	saveSettings({ set: values, remove });
 	if (["EnableAccount", "Provider", "AccountText"].some(key => Object.hasOwn(values, key) || remove.includes(key))) phonePlan?.recordName?.();
 	return buildView();
@@ -359,8 +375,8 @@ async function availableModels(accountId) {
  * @param {{values?:object,prompt?:string}} body values 是草稿；prompt 是画图的描述，不填就画一只小企鹅
  * @returns {Promise<object>} { ok, label, model, ms, mime, width, height, size, b64 | error }
  */
-async function draw({ values, prompt }) {
-	const args = draftArgs(values);
+async function draw({ values, prompt, operation, accountId }) {
+	const args = draftArgs(values, accountId);
 	const image = resolveImageConfig(args);
 	if (!image) return { ok: false, error: "还没有选绘图的服务商。" };
 	if (!image.ok) return { ok: false, error: plain(image.error) };
@@ -368,6 +384,13 @@ async function draw({ values, prompt }) {
 	const started = Date.now();
 	const base = { label: image.label, model: image.model };
 	try {
+		if (globalThis.__SIRI_LLM_SIWC__ !== false && image.provider === "image-bridge") {
+			checkPhoneAccount(accountId);
+			const result = await runImageJob(image, accountId, { operation, prompt: text }, 45);
+			checkPhoneAccount(accountId);
+			return { ok: true, ...base, ms: Date.now() - started, ...result };
+		}
+		if (operation != null) throw new ApiError("请先选择 ChatGPT 订阅。");
 		const bytes = await generateImage(image, text, { timeout: WAIT.draw, ...(args.Policy && { policy: args.Policy }) });
 		// 和 Siri 里画图走同样的检查，面板上能看到的才是真正能用的
 		const info = inspectImage(bytes);

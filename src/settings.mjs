@@ -26,7 +26,7 @@ export function readSettings() {
  */
 export function loadArgs() {
 	const args = parseArgument(globalThis.$argument);
-	for (const name of Object.keys(args)) if (name.startsWith(phoneModelKey()) || name.startsWith(phoneEffortKey())) delete args[name];
+	for (const name of Object.keys(args)) if (name.startsWith(phoneModelKey()) || name.startsWith(phoneEffortKey()) || name.startsWith("ImageBridge")) delete args[name];
 	return { ...args, ...readSettings() };
 }
 

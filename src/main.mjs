@@ -10,6 +10,7 @@ import { notify } from "./notify.mjs";
 import { APP, FIX_HINT, PARAMS } from "./platform.mjs";
 import { recallConversation, rememberConversation } from "./session.mjs";
 import { loadArgs } from "./settings.mjs";
+import { imageCommand, siriImageJob } from "./siwc/image-bridge.mjs";
 import { phonePlan } from "./siwc/runtime.mjs";
 import { IMAGE_GONE, SIRI_VISION_MODEL_ID, buildComposeBody, buildSiriBody, buildSiriImageBody, deriveSummary, describeShape, detectRequest, newSessionId, parseSiriRequest, sessionIdOf, stripImages, userText } from "./siri.mjs";
 import { recordPass, recordRequest } from "./state.mjs";
@@ -191,7 +192,7 @@ async function converse(cfg, messages, started) {
 	const left = () => secondsLeft(started, cfg.timeout);
 	const input = cfg.vision ? messages : stripImages(messages);
 	const fail = reason => failure(cfg, reason);
-	const canDraw = cfg.image?.ok === true;
+	const canDraw = cfg.provider !== "siwc" && cfg.image?.ok === true;
 	const split = Boolean(cfg.toolsExclusive && canDraw && cfg.serverTools);
 	const isDefaultDrawPrompt = cfg.system === defaultSystemPrompt(true);
 	const tools = canDraw ? (split ? [IMAGE_TOOL, SEARCH_TOOL] : [IMAGE_TOOL]) : undefined;
@@ -205,7 +206,7 @@ async function converse(cfg, messages, started) {
 		return failure(cfg, reasonOf(error), imageHint(error));
 	}
 	const drawCall = reply.toolCalls.find(item => item.name === IMAGE_TOOL.name);
-	if (drawCall) return drawImage(cfg, messages, drawCall, reply.text, left);
+	if (canDraw && drawCall) return drawImage(cfg, messages, drawCall, reply.text, left);
 	if (split && reply.toolCalls.some(item => item.name === SEARCH_TOOL.name)) {
 		if (left() < MIN_SECONDS) return reply.text.trim() ? { ok: true, kind: "text", text: reply.text.trim() } : fail(`等待时间不够了，请在${PARAMS}里把 Timeout 调大一些。`);
 		log.info("联网意图：本次改用服务端联网搜索");
@@ -294,15 +295,18 @@ export async function run() {
 		const prefix = local ? `siwc/${cfg.accountId ?? "signed-out"}/` : "";
 		const { session, messages } = openSession(globalThis.$request?.url, request.messages, prefix);
 		const started = Date.now();
+		// 独立桥接只接受本轮明确绘图口令。普通问答、视觉智能和写作仍使用原通道。
+		const draw = globalThis.__SIRI_LLM_SIWC__ !== false && local && cfg.image && feature === "chat" && mode !== "compose" && imageCommand(request.messages.at(-1));
 		let outcome;
 		if (!cfg.ok) outcome = { ok: false, kind: "text", text: lines("还没配置好", `原因：${cfg.error}`, `处理：${FIX_HINT}`), error: cfg.error };
 		else if (request.invalidAttachment) outcome = failure(cfg, "本机订阅仅接受文字和内嵌的 JPEG、PNG 或静态 WebP 图片，请重新选择附件。");
+		else if (globalThis.__SIRI_LLM_SIWC__ !== false && draw) outcome = await siriImageJob(cfg, draw);
 		else outcome = await (mode === "compose" ? compose : feature === "vision" ? see : converse)(cfg, messages, started);
 		const ms = Date.now() - started;
 		recordRequest({ ok: outcome.ok, kind: outcome.kind, feature, provider: cfg.provider, label: cfg.label, model: cfg.model, ms, chars: outcome.text.length, error: outcome.error });
 		log.info(`${outcome.kind === "image" ? "绘图" : ACTION[feature]} ${cfg.label ?? "-"} ${cfg.model ?? "-"} ${outcome.ok ? "成功" : `失败：${outcome.error}`} · ${ms} 毫秒 · ${outcome.text.length} 字`);
 
-		if (outcome.ok) {
+		if (outcome.ok && !draw) {
 			// 模型看不见照片就不存：存了也用不上，还占着本地存储；生成图只存本地引用，供追问连续改图使用
 			const talk = cfg.vision ? messages : stripImages(messages, IMAGE_GONE);
 			const assistantParts = [{ type: "text", text: outcome.text }];

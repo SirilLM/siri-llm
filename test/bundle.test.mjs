@@ -20,6 +20,14 @@ import { createSurge } from "./surge-env.mjs";
 const { outputFiles } = await build({ ...bundleOptions, write: false, logLevel: "silent" });
 const code = Object.fromEntries(outputFiles.map(file => [basename(file.path), file.text]));
 
+test("常规版脚本不包含订阅登录地址或独立绘图接口", () => {
+	for (const [name, text] of Object.entries(code)) {
+		for (const endpoint of ["127.0.0.1:6152", "auth.openai.com", "chatgpt.tokens.use.direct", "siri-llm.invalid", "/siri-image/v1/"]) {
+			assert.ok(!text.includes(endpoint), name + " 应排除 " + endpoint);
+		}
+	}
+});
+
 /** 在沙盒里跑一个打包文件，返回 $done 收到的参数；logs 收集脚本打出的全部日志；body 是对象时转成 JSON，是文字时原样使用 */
 function runBundle(file, { surge, logs = [], argument, body, url = "https://prod-yabuli.qianwen.com/v1/sessions/responses", headers = {}, trigger, method = "POST" }) {
 	surge.done.length = 0;

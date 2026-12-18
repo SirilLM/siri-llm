@@ -2,7 +2,7 @@ import { DEFAULT_COMPOSE_PROMPT } from "./compose.mjs";
 import { customProviderId, parseProviderId, readCustom, resolveCustom } from "./custom.mjs";
 import { DEFAULT_VISION_PROMPT } from "./vision.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName, resolveServerTools } from "./providers.mjs";
-import { isSubscription, phoneEffortKey, phoneModelKey, phonePlan } from "./siwc/runtime.mjs";
+import { bridgeConfig, isSubscription, phoneEffortKey, phoneModelKey, phonePlan } from "./siwc/runtime.mjs";
 import { buildChatThinkingBody, buildImageThinkingExtra, findThinkingEntry } from "./thinking.mjs";
 import { isGeminiURL, normalizeRelayURL } from "./urls.mjs";
 
@@ -111,6 +111,7 @@ function imageExtra(baseURL, model, own = {}, thinkingLevel = "") {
 function resolveImage(args) {
 	// 使用订阅时，保留旧绘图设置，但不请求其他服务商。
 	const provider = resolveProviderName(args.Provider);
+	if (globalThis.__SIRI_LLM_SIWC__ !== false && provider === "siwc") return bridgeConfig(args);
 	if (isSubscription(provider)) return null;
 	const text = key => args[key] ?? "";
 	const raw = text("ImageProvider");
