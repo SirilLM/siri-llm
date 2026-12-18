@@ -57,10 +57,11 @@ test("state：服务商清单包含每家的默认模型、能不能画图、能
 	const { providers } = await api("state");
 	assert.deepEqual(
 		providers.map(item => item.id),
-		["grok", "claude", "openai", "gemini", "deepseek", "relay"],
+		["grok", "claude", "openai", "codex", "gemini", "deepseek", "relay"],
 	);
 	const by = id => providers.find(item => item.id === id);
 	assert.deepEqual(by("grok"), { id: "grok", label: "Grok", arg: "Grok", format: "responses", model: "grok-4.7", relay: false, balance: false, image: { model: "grok-imagine-image-2.0" } });
+	assert.deepEqual(by("codex"), { id: "codex", label: "ChatGPT 订阅", arg: "Codex", format: "codex", model: "gpt-6.2-sol", relay: false, oauth: true, balance: true, image: null });
 	assert.equal(by("openai").format, "responses");
 	assert.equal(by("gemini").format, "gemini");
 	assert.equal(by("deepseek").balance, true);
@@ -464,7 +465,7 @@ test("handleApi：不存在的操作 404；请求体不是 JSON / 不是对象�
 	await rejects(handleApi("state", '"text"'), 400, /格式不对/);
 	assert.equal((await handleApi("state", "")).ok, true);
 	assert.equal((await handleApi("state", undefined)).ok, true);
-	assert.deepEqual(ACTION_NAMES, ["state", "save", "test", "models", "draw", "balance", "reset", "clear-stats"]);
+	assert.deepEqual(ACTION_NAMES, ["state", "save", "test", "models", "draw", "balance", "codex-device", "codex-poll", "codex-pkce", "codex-import", "codex-logout", "reset", "clear-stats"]);
 });
 
 test("密钥只进不出：不管调哪个接口、成功还是失败，响应里都不会出现已保存或刚提交的密钥", async t => {

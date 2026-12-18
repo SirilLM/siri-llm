@@ -57,7 +57,15 @@ export async function startUpstream(respond) {
 		const chunks = [];
 		for await (const chunk of req) chunks.push(chunk);
 		const text = Buffer.concat(chunks).toString();
-		const record = { url: req.url, method: req.method, headers: req.headers, body: text ? JSON.parse(text) : null };
+		let body = null;
+		if (text) {
+			try {
+				body = JSON.parse(text);
+			} catch {
+				body = text;
+			}
+		}
+		const record = { url: req.url, method: req.method, headers: req.headers, body, rawBody: text };
 		requests.push(record);
 		await respond(record, res);
 	});

@@ -74,7 +74,8 @@ export function renderPanel(cfg, state, balance) {
 	const test = state.test?.provider === cfg.provider && state.test?.model === cfg.model ? state.test : undefined;
 	const rows = [row("对话", cfg.label ? `${cfg.label}${SEPARATOR}${cfg.model}` : "还没选好服务商")];
 	if (cfg.ok) {
-		rows.push(row("密钥", cfg.key ? maskKey(cfg.key) : "未填（自己搭的中转可以不填）"));
+		if (cfg.provider === "codex") rows.push(row("授权", cfg.oauthSource === "key" ? `令牌 ${maskKey(cfg.seedKey || cfg.key)}` : "已登录（自动续期）"));
+		else rows.push(row("密钥", cfg.key ? maskKey(cfg.key) : "未填（自己搭的中转可以不填）"));
 		if (balance) rows.push(row("余额", balance));
 		rows.push(row("绘图", imageLine(cfg.image)));
 	} else {
@@ -127,6 +128,7 @@ export const describeEntry = entry => ({
 	kind: entry.kind ?? "text",
 	seconds: typeof entry.ms === "number" ? seconds(entry.ms) : "",
 	chars: entry.chars ?? 0,
+	...(entry.photos > 0 && { photos: entry.photos }),
 	label: entry.label ?? "",
 	model: entry.model ?? "",
 	error: entry.error ?? "",

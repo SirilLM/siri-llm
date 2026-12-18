@@ -1,3 +1,4 @@
+import { CODEX_CLIENT_VERSION, CODEX_DEFAULT_MODELS, ensureCodexConfig } from "./codex-auth.mjs";
 import { fetch } from "./deps.mjs";
 import { headerOf } from "./headers.mjs";
 import { UpstreamError, apiRoot, errorMessage, failureText, notJsonError, requestHeaders } from "./llm.mjs";
@@ -6,8 +7,8 @@ import { extractModelThinking } from "./thinking.mjs";
 /** 最多返回多少个模型名（个别中转会列出上千个） */
 const MAX_MODELS = 500;
 
-/** 不是用来对话的模型：嵌入、重排、语音、审核、画图 / 视频生成。选对话模型时默认藏起来 */
-const NOT_CHAT = /embed|rerank|tts|transcribe|whisper|moderation|dall-e|gpt-image|imagen|nano-banana|gemini-[a-z0-9.-]*-image|stable-diffusion|sdxl|flux|seedream|seedance|kling|cogview|recraft|grok-imagine/i;
+/** 不是用来对话的模型：嵌入、重排、语音、审核、画图 / 视频生成、内部自动审查模型。选对话模型时默认藏起来 */
+const NOT_CHAT = /embed|rerank|tts|transcribe|whisper|moderation|auto-review|dall-e|gpt-image|imagen|nano-banana|gemini-[a-z0-9.-]*-image|stable-diffusion|sdxl|flux|seedream|seedance|kling|cogview|recraft|grok-imagine/i;
 
 /**
  * 这个模型名看起来是不是用来对话的（按名字判断，只用来整理列表，不影响能不能填）。
@@ -25,8 +26,11 @@ export const isChatModel = id => !NOT_CHAT.test(id);
 export function buildModelsRequest(source) {
 	const root = apiRoot(source.baseURL);
 	if (source.format === "gemini") return { url: `${root.replace(/\/openai$/i, "")}/models?pageSize=1000`, headers: requestHeaders(source) };
+	let path = "/models";
+	if (source.format === "anthropic") path = "/models?limit=1000";
+	else if (source.format === "codex") path = `/models?client_version=${CODEX_CLIENT_VERSION}`;
 	return {
-		url: source.format === "anthropic" ? `${root}/models?limit=1000` : `${root}/models`,
+		url: `${root}${path}`,
 		headers: requestHeaders(source),
 	};
 }
@@ -52,7 +56,8 @@ export function parseModelsWithMeta(status, body, contentType) {
 	const list = Array.isArray(json) ? json : (json?.data ?? json?.models);
 	const seen = new Map();
 	for (const item of Array.isArray(list) ? list : []) {
-		const rawId = typeof item === "string" ? item : (item?.id ?? item?.name);
+		if (item && typeof item === "object" && (item.visibility === "hide" || item.visibility === "none")) continue;
+		const rawId = typeof item === "string" ? item : (item?.id ?? item?.slug ?? item?.name);
 		if (typeof rawId !== "string" || !rawId) continue;
 		const id = rawId.replace(/^models\//, "");
 		const thinking = extractModelThinking(item);
@@ -85,14 +90,23 @@ export const parseModels = (status, body, contentType) => parseModelsWithMeta(st
  */
 export async function listModelsWithMeta(source, { timeout = 15 } = {}) {
 	if (source.format === "azure") throw new UpstreamError("Azure OpenAI 没法列出部署，请直接填部署名称。");
-	const { url, headers } = buildModelsRequest(source);
+	let active;
+	try {
+		active = await ensureCodexConfig(source, { timeout });
+	} catch (error) {
+		throw new UpstreamError(failureText(error));
+	}
+	const { url, headers } = buildModelsRequest(active);
 	let response;
 	try {
-		response = await fetch({ url, method: "GET", headers, timeout, ...(source.policy && { policy: source.policy }) });
+		response = await fetch({ url, method: "GET", headers, timeout, ...(active.policy && { policy: active.policy }) });
 	} catch (error) {
 		throw new UpstreamError(`连不上模型服务：${failureText(error)}`);
 	}
-	return parseModelsWithMeta(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"));
+	const codexFallback = () => ({ models: [...CODEX_DEFAULT_MODELS], meta: {} });
+	if (active.provider === "codex" && response.status === 404) return codexFallback();
+	const parsed = parseModelsWithMeta(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"));
+	return active.provider === "codex" && parsed.models.length === 0 ? codexFallback() : parsed;
 }
 
 /**

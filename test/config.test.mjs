@@ -182,7 +182,7 @@ test("resolveConfig：Provider 填错时给出可选项；密钥前面多写的 
 	const bad = resolveConfig({ Provider: "bard" });
 	assert.equal(bad.ok, false);
 	assert.match(bad.error, /bard/);
-	assert.match(bad.error, /grok、claude、openai、gemini、deepseek、relay/);
+	assert.match(bad.error, /grok、claude、openai、codex、gemini、deepseek、relay/);
 	assert.equal(resolveConfig({ GrokKey: "Bearer xai-1" }).key, "xai-1");
 });
 

@@ -324,7 +324,7 @@ test("对话模型：中转多出「地址」「接口格式」；换服务商�
 	assert.equal(panel.value("对话模型", "服务商"), "Grok");
 	assert.deepEqual(
 		panel.select("对话模型", "服务商").children.map(option => option.textContent),
-		["Grok", "Claude", "ChatGPT", "Gemini", "DeepSeek", "中转", "+ 添加服务商……"],
+		["Grok", "Claude", "ChatGPT", "ChatGPT 订阅", "Gemini", "DeepSeek", "中转", "+ 添加服务商……"],
 	);
 	// 换回去，草稿就空了
 	panel.choose(panel.select("对话模型", "服务商"), "relay");

@@ -1,7 +1,8 @@
 import { describeAccount } from "./account.mjs";
-import { ARGUMENTS } from "./arguments.mjs";
+import { ARGUMENT_DEFAULTS } from "./argument-defaults.mjs";
 import { cachedBalance, getBalance, supportsBalance } from "./balance.mjs";
 import { bytesToBase64 } from "./bytes.mjs";
+import { clearCodexAuth, describeCodexAuth, importCodexAuth, pollCodexDevice, startCodexDevice, startCodexPkce } from "./codex-auth.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "./compose.mjs";
 import { TIMEOUT, defaultSystemPrompt, maskKey, resolveConfig, resolveImageConfig } from "./config.mjs";
 import { USER_AGENT } from "./constants.mjs";
@@ -50,16 +51,26 @@ export class ApiError extends Error {
 const plain = text => text.replace(/\uff08[A-Za-z]+\uff09/g, "");
 
 /** 每个参数的默认值（来自模块参数表） */
-const DEFAULTS = Object.fromEntries(ARGUMENTS.map(({ name, value }) => [name, value]));
+const DEFAULTS = Object.fromEntries(ARGUMENT_DEFAULTS.map(({ name, value }) => [name, value]));
 /** 存密钥的那些参数：值不会出现在任何响应里 */
 const SECRET_NAMES = new Set(Object.values(PROVIDERS).map(({ arg }) => `${arg}Key`));
 
 /**
  * 给前端用的服务商清单。
- * @returns {{id:string,label:string,arg:string,format:string,model:string,relay:boolean,balance:boolean,image:{model:string}|null}[]} 服务商
+ * @returns {{id:string,label:string,arg:string,format:string,model:string,relay:boolean,oauth?:boolean,balance:boolean,image:{model:string}|null}[]} 服务商
  */
 const describeProviders = () =>
-	Object.entries(PROVIDERS).map(([id, { label, arg, format, model, image }]) => ({ id, label, arg, format, model, relay: id === "relay", balance: supportsBalance({ provider: id }), image: image ? { model: image.model } : null }));
+	Object.entries(PROVIDERS).map(([id, { label, arg, format, model, image, oauth }]) => ({
+		id,
+		label,
+		arg,
+		format,
+		model,
+		relay: id === "relay",
+		...(oauth && { oauth: true }),
+		balance: supportsBalance({ provider: id }),
+		image: image ? { model: image.model } : null,
+	}));
 
 /**
  * 把配置的结果整理成给前端看的一小段（不含密钥）。
@@ -88,14 +99,13 @@ export function buildView() {
 	const state = readState();
 	const values = {};
 	const secrets = {};
-	for (const { name, value } of ARGUMENTS) {
-		if (SECRET_NAMES.has(name)) {
-			const key = (args[name] ?? "").replace(/^Bearer\s+/i, "");
-			// 只给前端「有没有填」和遮住的样子；太短的密钥连遮住的样子也不给
-			secrets[name] = key ? { hint: key.length > 12 ? maskKey(key) : "" } : null;
-		} else {
-			values[name] = args[name] ?? value;
-		}
+	const secretHint = raw => {
+		const key = (raw ?? "").replace(/^Bearer\s+/i, "");
+		return key ? { hint: key.length > 12 ? maskKey(key) : "" } : null;
+	};
+	for (const { name, value } of ARGUMENT_DEFAULTS) {
+		if (SECRET_NAMES.has(name)) secrets[name] = secretHint(args[name]);
+		else values[name] = args[name] ?? value;
 	}
 	// 别名和大小写规范成面板里下拉选项的写法
 	values.Provider = resolveProviderName(args.Provider || DEFAULT_PROVIDER) ?? values.Provider;
@@ -105,16 +115,15 @@ export function buildView() {
 	// 开关统一成 1 / 0（接管项没填、填空都是打开；联网搜索只有填 1 才是打开）
 	for (const item of features) values[item.arg] = item.enabled ? "1" : "0";
 	values.WebSearch = args.WebSearch === "1" ? "1" : "0";
+	values.ShowModel = args.ShowModel === "1" ? "1" : "0";
 	// 自定义服务商：编号清单和每一份的设置；密钥和上面一样，只给「有没有填」和遮住的样子
 	const customIds = parseIds(args.CustomIds);
 	values.CustomIds = customIds.join(",");
 	for (const id of customIds) {
 		for (const field of CUSTOM_FIELDS) {
 			const name = customName(id, field);
-			if (field === "Key") {
-				const key = (args[name] ?? "").replace(/^Bearer\s+/i, "");
-				secrets[name] = key ? { hint: key.length > 12 ? maskKey(key) : "" } : null;
-			} else values[name] = args[name] ?? "";
+			if (field === "Key") secrets[name] = secretHint(args[name]);
+			else values[name] = args[name] ?? "";
 		}
 	}
 
@@ -148,6 +157,7 @@ export function buildView() {
 		features,
 		stats,
 		history: records.map(describeEntry),
+		codex: describeCodexAuth(args),
 		config: summarize(cfg, resolveImageConfig(args)),
 		status: {
 			test: test ? describeTest(test) : "",
@@ -213,10 +223,16 @@ async function test({ values, prompt }) {
 	const cfg = resolveConfig(draftArgs(values));
 	if (!cfg.ok) return { ok: false, error: plain(cfg.error) };
 	const text = typeof prompt === "string" ? prompt.trim().slice(0, 2000) : "";
-	const { reply, sources, ...result } = await testModel(cfg, { ...(text && { text }), timeout: Math.min(cfg.timeout, WAIT.test) });
+	const { reply, sources, servedModel, ...result } = await testModel(cfg, { ...(text && { text }), timeout: Math.min(cfg.timeout, WAIT.test) });
 	recordTest(result);
-	return { ok: result.ok, label: cfg.label, model: cfg.model, ms: result.ms, ...(result.ok ? { reply, ...(sources && { sources }) } : { error: result.error }) };
+	return { ok: result.ok, label: cfg.label, model: cfg.model, ms: result.ms, ...(result.ok ? { reply, ...(sources && { sources }), ...(servedModel && { servedModel }) } : { error: result.error }) };
 }
+
+const checkImage = args => {
+	const image = resolveImageConfig(args);
+	if (!image) return { ok: false, error: "还没有选绘图的服务商。" };
+	return image.ok ? image : { ok: false, error: plain(image.error) };
+};
 
 /**
  * 向服务商要模型列表，让面板里可以直接选。
@@ -227,9 +243,8 @@ async function models({ values, target }) {
 	const args = withPlaceholderModels(draftArgs(values));
 	let source;
 	if (target === "image") {
-		const image = resolveImageConfig(args);
-		if (!image) return { ok: false, error: "还没有选绘图的服务商。" };
-		if (!image.ok) return { ok: false, error: plain(image.error) };
+		const image = checkImage(args);
+		if (!image.ok) return image;
 		// Google 地址走原生 Gemini 模型列表，其余画图接口走 OpenAI 风格
 		source = { ...image, format: isGeminiURL(image.baseURL) ? "gemini" : "openai", ...(args.Policy && { policy: args.Policy }) };
 	} else {
@@ -252,9 +267,8 @@ async function models({ values, target }) {
  */
 async function draw({ values, prompt }) {
 	const args = draftArgs(values);
-	const image = resolveImageConfig(args);
-	if (!image) return { ok: false, error: "还没有选绘图的服务商。" };
-	if (!image.ok) return { ok: false, error: plain(image.error) };
+	const image = checkImage(args);
+	if (!image.ok) return image;
 	const text = (typeof prompt === "string" ? prompt.trim().slice(0, 2000) : "") || DRAW_PROMPT;
 	const started = Date.now();
 	const base = { label: image.label, model: image.model };
@@ -279,6 +293,15 @@ async function balance() {
 	return { ok: true, balance: text ?? null, accountName: describeAccount(cfg, text) };
 }
 
+const codexAction = fn => async ({ values, input } = {}) => {
+	const args = draftArgs(values);
+	try {
+		return await fn(args, { policy: args.Policy || undefined, timeout: WAIT.models }, input);
+	} catch (error) {
+		return { ok: false, error: failureText(error) };
+	}
+};
+
 const ACTIONS = {
 	state: () => buildView(),
 	save,
@@ -286,6 +309,11 @@ const ACTIONS = {
 	models,
 	draw,
 	balance,
+	"codex-device": codexAction(async (args, opts) => ({ ok: true, ...(await startCodexDevice(opts)), codex: describeCodexAuth(args) })),
+	"codex-poll": codexAction(async (args, opts) => ((await pollCodexDevice(opts)).completed ? { ...buildView(), completed: true } : { ok: true, completed: false, codex: describeCodexAuth(args) })),
+	"codex-pkce": () => ({ ok: true, ...startCodexPkce(), codex: describeCodexAuth(loadArgs()) }),
+	"codex-import": codexAction(async (_, opts, input) => (await importCodexAuth(typeof input === "string" ? input : "", opts), buildView())),
+	"codex-logout": () => (clearCodexAuth(), buildView()),
 	/** 清掉面板里保存的设置，改回用模块参数（自定义服务商没有模块参数可退，保留） */
 	reset: () => {
 		clearSettings({ keepCustom: true });

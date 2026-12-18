@@ -161,7 +161,7 @@ export function parseImageResponse(status, body, contentType) {
  * @returns {Promise<Uint8Array>} 图片字节
  * @throws {UpstreamError} 下载失败时
  */
-async function downloadImage(url, { timeout, policy }) {
+export async function downloadImage(url, { timeout, policy }) {
 	let response;
 	try {
 		response = await fetchWithRetry({ url, method: "GET", headers: { Accept: "image/*", "User-Agent": USER_AGENT }, timeout, "binary-mode": true, ...(policy && { policy }) });

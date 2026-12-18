@@ -4,7 +4,7 @@ author: 'baby'
 homepage: 'https://github.com/SirilLM/siri-llm'
 icon: 'https://raw.githubusercontent.com/SirilLM/siri-llm/main/icons/siri-llm.png'
 category: 'AI'
-date: '2026-12-18'
+date: '2026-12-17'
 version: '1.7.0'
 arguments-version: 1
 arguments:
@@ -20,6 +20,8 @@ arguments:
         label: 'Claude（Anthropic）'
       - value: 'openai'
         label: 'ChatGPT（OpenAI）'
+      - value: 'codex'
+        label: 'ChatGPT 订阅（Plus / Pro / Team，免密钥登录）'
       - value: 'gemini'
         label: 'Gemini（Google）'
       - value: 'deepseek'
@@ -53,6 +55,15 @@ arguments:
     title: '[ChatGPT] 模型名称'
     description: '改成你的账号能用的模型。'
     default: 'gpt-6-luna'
+  CodexKey:
+    type: input
+    title: '[ChatGPT 订阅] Refresh Token'
+    description: '推荐在设置面板里直接点「设备码登录」，这里留空即可。也可以直接填 Codex 的 Refresh Token。'
+  CodexModel:
+    type: input
+    title: '[ChatGPT 订阅] 模型名称'
+    description: '改成你的订阅支持的模型。'
+    default: 'gpt-6.2-sol'
   GeminiKey:
     type: input
     title: '[Gemini] 密钥'
@@ -144,8 +155,13 @@ arguments:
   AccountText:
     type: input
     title: '[设置页] 账号名处显示的文字'
-    description: '可以用：{provider} 服务商、{model} 模型名、{balance} 余额。用「 · 」隔开成几段，哪一段的内容是空的，这一段就不显示。目前只有 DeepSeek 能查余额。'
+    description: '可以用：{provider} 服务商、{model} 模型名、{balance} 余额。用「 · 」隔开成几段，哪一段的内容是空的，这一段就不显示。DeepSeek 能查余额，ChatGPT 订阅能查套餐和剩余额度。'
     default: '{model} · {balance}'
+  ShowModel:
+    type: switch
+    title: '[通用] 回答末尾显示模型名'
+    description: '开启：在 Siri 回答末尾附上本次实际响应的具体模型名；关闭：不附注'
+    default: false
   EnableChat:
     type: switch
     title: '[接管] Siri 对话'
@@ -196,12 +212,12 @@ http:
       require-body: true
       max-size: 4194304
       timeout: 120
-      argument: '{"Provider":${args.Provider|json},"GrokKey":${args.GrokKey|json},"GrokModel":${args.GrokModel|json},"ClaudeKey":${args.ClaudeKey|json},"ClaudeModel":${args.ClaudeModel|json},"OpenAIKey":${args.OpenAIKey|json},"OpenAIModel":${args.OpenAIModel|json},"GeminiKey":${args.GeminiKey|json},"GeminiModel":${args.GeminiModel|json},"DeepSeekKey":${args.DeepSeekKey|json},"DeepSeekModel":${args.DeepSeekModel|json},"RelayURL":${args.RelayURL|json},"RelayKey":${args.RelayKey|json},"RelayModel":${args.RelayModel|json},"RelayFormat":${args.RelayFormat|json},"ThinkingLevel":${args.ThinkingLevel|json},"WebSearch":${args.WebSearch|json},"ImageProvider":${args.ImageProvider|json},"ImageModel":${args.ImageModel|json},"ImageThinkingLevel":${args.ImageThinkingLevel|json},"SystemPrompt":${args.SystemPrompt|json},"ComposePrompt":${args.ComposePrompt|json},"VisionPrompt":${args.VisionPrompt|json},"MaxTokens":${args.MaxTokens|json},"Timeout":${args.Timeout|json},"Policy":${args.Policy|json},"AccountText":${args.AccountText|json},"EnableChat":${args.EnableChat|json},"EnableCompose":${args.EnableCompose|json},"EnableVision":${args.EnableVision|json},"EnableAccount":${args.EnableAccount|json},"LogLevel":${args.LogLevel|json}}'
+      argument: '{"Provider":${args.Provider|json},"GrokKey":${args.GrokKey|json},"GrokModel":${args.GrokModel|json},"ClaudeKey":${args.ClaudeKey|json},"ClaudeModel":${args.ClaudeModel|json},"OpenAIKey":${args.OpenAIKey|json},"OpenAIModel":${args.OpenAIModel|json},"CodexKey":${args.CodexKey|json},"CodexModel":${args.CodexModel|json},"GeminiKey":${args.GeminiKey|json},"GeminiModel":${args.GeminiModel|json},"DeepSeekKey":${args.DeepSeekKey|json},"DeepSeekModel":${args.DeepSeekModel|json},"RelayURL":${args.RelayURL|json},"RelayKey":${args.RelayKey|json},"RelayModel":${args.RelayModel|json},"RelayFormat":${args.RelayFormat|json},"ThinkingLevel":${args.ThinkingLevel|json},"WebSearch":${args.WebSearch|json},"ImageProvider":${args.ImageProvider|json},"ImageModel":${args.ImageModel|json},"ImageThinkingLevel":${args.ImageThinkingLevel|json},"SystemPrompt":${args.SystemPrompt|json},"ComposePrompt":${args.ComposePrompt|json},"VisionPrompt":${args.VisionPrompt|json},"MaxTokens":${args.MaxTokens|json},"Timeout":${args.Timeout|json},"Policy":${args.Policy|json},"AccountText":${args.AccountText|json},"ShowModel":${args.ShowModel|json},"EnableChat":${args.EnableChat|json},"EnableCompose":${args.EnableCompose|json},"EnableVision":${args.EnableVision|json},"EnableAccount":${args.EnableAccount|json},"LogLevel":${args.LogLevel|json}}'
     - match: '^https:\/\/oauth2-open\.qianwen\.com\/gateway\/oauth2\/me(?:\?.*)?$'
       name: SiriLLM.account
       type: request
       timeout: 30
-      argument: '{"Provider":${args.Provider|json},"GrokKey":${args.GrokKey|json},"GrokModel":${args.GrokModel|json},"ClaudeKey":${args.ClaudeKey|json},"ClaudeModel":${args.ClaudeModel|json},"OpenAIKey":${args.OpenAIKey|json},"OpenAIModel":${args.OpenAIModel|json},"GeminiKey":${args.GeminiKey|json},"GeminiModel":${args.GeminiModel|json},"DeepSeekKey":${args.DeepSeekKey|json},"DeepSeekModel":${args.DeepSeekModel|json},"RelayURL":${args.RelayURL|json},"RelayKey":${args.RelayKey|json},"RelayModel":${args.RelayModel|json},"RelayFormat":${args.RelayFormat|json},"ThinkingLevel":${args.ThinkingLevel|json},"WebSearch":${args.WebSearch|json},"ImageProvider":${args.ImageProvider|json},"ImageModel":${args.ImageModel|json},"ImageThinkingLevel":${args.ImageThinkingLevel|json},"SystemPrompt":${args.SystemPrompt|json},"ComposePrompt":${args.ComposePrompt|json},"VisionPrompt":${args.VisionPrompt|json},"MaxTokens":${args.MaxTokens|json},"Timeout":${args.Timeout|json},"Policy":${args.Policy|json},"AccountText":${args.AccountText|json},"EnableChat":${args.EnableChat|json},"EnableCompose":${args.EnableCompose|json},"EnableVision":${args.EnableVision|json},"EnableAccount":${args.EnableAccount|json},"LogLevel":${args.LogLevel|json}}'
+      argument: '{"Provider":${args.Provider|json},"GrokKey":${args.GrokKey|json},"GrokModel":${args.GrokModel|json},"ClaudeKey":${args.ClaudeKey|json},"ClaudeModel":${args.ClaudeModel|json},"OpenAIKey":${args.OpenAIKey|json},"OpenAIModel":${args.OpenAIModel|json},"CodexKey":${args.CodexKey|json},"CodexModel":${args.CodexModel|json},"GeminiKey":${args.GeminiKey|json},"GeminiModel":${args.GeminiModel|json},"DeepSeekKey":${args.DeepSeekKey|json},"DeepSeekModel":${args.DeepSeekModel|json},"RelayURL":${args.RelayURL|json},"RelayKey":${args.RelayKey|json},"RelayModel":${args.RelayModel|json},"RelayFormat":${args.RelayFormat|json},"ThinkingLevel":${args.ThinkingLevel|json},"WebSearch":${args.WebSearch|json},"ImageProvider":${args.ImageProvider|json},"ImageModel":${args.ImageModel|json},"ImageThinkingLevel":${args.ImageThinkingLevel|json},"SystemPrompt":${args.SystemPrompt|json},"ComposePrompt":${args.ComposePrompt|json},"VisionPrompt":${args.VisionPrompt|json},"MaxTokens":${args.MaxTokens|json},"Timeout":${args.Timeout|json},"Policy":${args.Policy|json},"AccountText":${args.AccountText|json},"ShowModel":${args.ShowModel|json},"EnableChat":${args.EnableChat|json},"EnableCompose":${args.EnableCompose|json},"EnableVision":${args.EnableVision|json},"EnableAccount":${args.EnableAccount|json},"LogLevel":${args.LogLevel|json}}'
     - match: '^https:\/\/yabuli-sh-prod\.oss-cn-shanghai\.aliyuncs\.com\/yabuli\/image-generation\/prod\/final\/siri-llm\/[0-9a-f]+\.(?:png|jpg|webp)(?:\?.*)?$'
       name: SiriLLM.image
       type: request
@@ -214,7 +230,7 @@ http:
       require-body: true
       max-size: 262144
       timeout: 70
-      argument: '{"Provider":${args.Provider|json},"GrokKey":${args.GrokKey|json},"GrokModel":${args.GrokModel|json},"ClaudeKey":${args.ClaudeKey|json},"ClaudeModel":${args.ClaudeModel|json},"OpenAIKey":${args.OpenAIKey|json},"OpenAIModel":${args.OpenAIModel|json},"GeminiKey":${args.GeminiKey|json},"GeminiModel":${args.GeminiModel|json},"DeepSeekKey":${args.DeepSeekKey|json},"DeepSeekModel":${args.DeepSeekModel|json},"RelayURL":${args.RelayURL|json},"RelayKey":${args.RelayKey|json},"RelayModel":${args.RelayModel|json},"RelayFormat":${args.RelayFormat|json},"ThinkingLevel":${args.ThinkingLevel|json},"WebSearch":${args.WebSearch|json},"ImageProvider":${args.ImageProvider|json},"ImageModel":${args.ImageModel|json},"ImageThinkingLevel":${args.ImageThinkingLevel|json},"SystemPrompt":${args.SystemPrompt|json},"ComposePrompt":${args.ComposePrompt|json},"VisionPrompt":${args.VisionPrompt|json},"MaxTokens":${args.MaxTokens|json},"Timeout":${args.Timeout|json},"Policy":${args.Policy|json},"AccountText":${args.AccountText|json},"EnableChat":${args.EnableChat|json},"EnableCompose":${args.EnableCompose|json},"EnableVision":${args.EnableVision|json},"EnableAccount":${args.EnableAccount|json},"LogLevel":${args.LogLevel|json}}'
+      argument: '{"Provider":${args.Provider|json},"GrokKey":${args.GrokKey|json},"GrokModel":${args.GrokModel|json},"ClaudeKey":${args.ClaudeKey|json},"ClaudeModel":${args.ClaudeModel|json},"OpenAIKey":${args.OpenAIKey|json},"OpenAIModel":${args.OpenAIModel|json},"CodexKey":${args.CodexKey|json},"CodexModel":${args.CodexModel|json},"GeminiKey":${args.GeminiKey|json},"GeminiModel":${args.GeminiModel|json},"DeepSeekKey":${args.DeepSeekKey|json},"DeepSeekModel":${args.DeepSeekModel|json},"RelayURL":${args.RelayURL|json},"RelayKey":${args.RelayKey|json},"RelayModel":${args.RelayModel|json},"RelayFormat":${args.RelayFormat|json},"ThinkingLevel":${args.ThinkingLevel|json},"WebSearch":${args.WebSearch|json},"ImageProvider":${args.ImageProvider|json},"ImageModel":${args.ImageModel|json},"ImageThinkingLevel":${args.ImageThinkingLevel|json},"SystemPrompt":${args.SystemPrompt|json},"ComposePrompt":${args.ComposePrompt|json},"VisionPrompt":${args.VisionPrompt|json},"MaxTokens":${args.MaxTokens|json},"Timeout":${args.Timeout|json},"Policy":${args.Policy|json},"AccountText":${args.AccountText|json},"ShowModel":${args.ShowModel|json},"EnableChat":${args.EnableChat|json},"EnableCompose":${args.EnableCompose|json},"EnableVision":${args.EnableVision|json},"EnableAccount":${args.EnableAccount|json},"LogLevel":${args.LogLevel|json}}'
 
 tiles:
   - name: SiriLLM.panel
@@ -224,7 +240,7 @@ tiles:
     icon: 'waveform'
     backgroundColor: '#636366'
     url: 'https://oauth2-open.qianwen.com/gateway/oauth/banned'
-    argument: '{"Provider":${args.Provider|json},"GrokKey":${args.GrokKey|json},"GrokModel":${args.GrokModel|json},"ClaudeKey":${args.ClaudeKey|json},"ClaudeModel":${args.ClaudeModel|json},"OpenAIKey":${args.OpenAIKey|json},"OpenAIModel":${args.OpenAIModel|json},"GeminiKey":${args.GeminiKey|json},"GeminiModel":${args.GeminiModel|json},"DeepSeekKey":${args.DeepSeekKey|json},"DeepSeekModel":${args.DeepSeekModel|json},"RelayURL":${args.RelayURL|json},"RelayKey":${args.RelayKey|json},"RelayModel":${args.RelayModel|json},"RelayFormat":${args.RelayFormat|json},"ThinkingLevel":${args.ThinkingLevel|json},"WebSearch":${args.WebSearch|json},"ImageProvider":${args.ImageProvider|json},"ImageModel":${args.ImageModel|json},"ImageThinkingLevel":${args.ImageThinkingLevel|json},"SystemPrompt":${args.SystemPrompt|json},"ComposePrompt":${args.ComposePrompt|json},"VisionPrompt":${args.VisionPrompt|json},"MaxTokens":${args.MaxTokens|json},"Timeout":${args.Timeout|json},"Policy":${args.Policy|json},"AccountText":${args.AccountText|json},"EnableChat":${args.EnableChat|json},"EnableCompose":${args.EnableCompose|json},"EnableVision":${args.EnableVision|json},"EnableAccount":${args.EnableAccount|json},"LogLevel":${args.LogLevel|json}}'
+    argument: '{"Provider":${args.Provider|json},"GrokKey":${args.GrokKey|json},"GrokModel":${args.GrokModel|json},"ClaudeKey":${args.ClaudeKey|json},"ClaudeModel":${args.ClaudeModel|json},"OpenAIKey":${args.OpenAIKey|json},"OpenAIModel":${args.OpenAIModel|json},"CodexKey":${args.CodexKey|json},"CodexModel":${args.CodexModel|json},"GeminiKey":${args.GeminiKey|json},"GeminiModel":${args.GeminiModel|json},"DeepSeekKey":${args.DeepSeekKey|json},"DeepSeekModel":${args.DeepSeekModel|json},"RelayURL":${args.RelayURL|json},"RelayKey":${args.RelayKey|json},"RelayModel":${args.RelayModel|json},"RelayFormat":${args.RelayFormat|json},"ThinkingLevel":${args.ThinkingLevel|json},"WebSearch":${args.WebSearch|json},"ImageProvider":${args.ImageProvider|json},"ImageModel":${args.ImageModel|json},"ImageThinkingLevel":${args.ImageThinkingLevel|json},"SystemPrompt":${args.SystemPrompt|json},"ComposePrompt":${args.ComposePrompt|json},"VisionPrompt":${args.VisionPrompt|json},"MaxTokens":${args.MaxTokens|json},"Timeout":${args.Timeout|json},"Policy":${args.Policy|json},"AccountText":${args.AccountText|json},"ShowModel":${args.ShowModel|json},"EnableChat":${args.EnableChat|json},"EnableCompose":${args.EnableCompose|json},"EnableVision":${args.EnableVision|json},"EnableAccount":${args.EnableAccount|json},"LogLevel":${args.LogLevel|json}}'
 
 script-providers:
   SiriLLM.request:

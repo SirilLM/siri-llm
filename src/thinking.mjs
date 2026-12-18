@@ -119,6 +119,10 @@ export function extractModelThinking(item) {
 		if (levels.length > 0) return { levels };
 		if (thinking?.supported === false && effort?.supported !== true) return { thinking: false };
 	}
+	if (Array.isArray(item.supported_reasoning_levels)) {
+		const levels = item.supported_reasoning_levels.map(entry => (typeof entry === "string" ? entry : entry?.effort)).filter(entry => typeof entry === "string" && entry);
+		if (levels.length > 0) return { levels };
+	}
 	if (typeof item.thinking === "boolean") return { thinking: item.thinking };
 	return null;
 }
@@ -158,7 +162,7 @@ export function buildChatThinkingBody({ provider, format }, raw) {
 		return { output_config: { effort: lower } };
 	}
 	const effort = lower === "off" || lower === "disabled" ? "none" : lower;
-	if (format === "responses") return { reasoning: { effort } };
+	if (format === "responses" || format === "codex") return { reasoning: { effort } };
 	return { reasoning_effort: effort };
 }
 

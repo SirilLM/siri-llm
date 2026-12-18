@@ -16,7 +16,7 @@ export async function testModel(cfg, { text = PING, timeout = cfg.timeout } = {}
 	try {
 		const reply = await callModel(cfg, [{ role: "user", parts: [{ type: "text", text }] }], { timeout, serverTools: cfg.serverTools });
 		const sources = reply.annotations?.length ?? 0;
-		return { ...base, ok: true, ms: Date.now() - started, reply: reply.text.trim(), ...(sources > 0 && { sources }) };
+		return { ...base, ok: true, ms: Date.now() - started, reply: reply.text.trim(), ...(sources > 0 && { sources }), ...(reply.servedModel && { servedModel: reply.servedModel }) };
 	} catch (error) {
 		return { ...base, ok: false, ms: Date.now() - started, error: error?.message ?? String(error) };
 	}

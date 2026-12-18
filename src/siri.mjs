@@ -79,32 +79,67 @@ export function cleanSpeech(text) {
 }
 
 /**
- * 解析 data URL 形式的图片。
+ * 解析 data URL 形式的图片（兼容额外参数及 iOS base64 折行空白，空载荷丢弃）。
  * @param {string} url `data:image/jpeg;base64,...`
- * @returns {{type:"image",mime:string,data:string}|null} 不是 base64 data URL 时返回 null
+ * @returns {{type:"image",mime:string,data:string}|null} 不是有效 base64 data URL 时返回 null
  */
 function parseDataUrl(url) {
-	const match = /^data:([^;,]+);base64,([\s\S]*)$/.exec(url);
-	return match ? { type: "image", mime: match[1], data: match[2] } : null;
+	const match = /^data:([^;,]+)(?:;[^,]*)*;base64,([\s\S]*)$/i.exec(String(url ?? "").trim());
+	const data = match?.[2]?.replace(/\s+/g, "") ?? "";
+	return match && data ? { type: "image", mime: match[1].trim().toLowerCase(), data } : null;
+}
+
+/**
+ * 解析消息里的图片块，兼容 image_url / input_image / image 等不同写法；keepRemote 为真时保留 https 远程图片地址供主流程拉取。
+ * @param {object} part 消息内容片段
+ * @param {boolean} keepRemote 是否保留 https 远程图片链接
+ * @returns {{type:"image",mime:string,data:string}|{type:"remote_image",url:string}|null} 图片片段
+ */
+function parseImagePart(part, keepRemote) {
+	if (!part || !["image_url", "input_image", "image"].includes(part.type)) return null;
+	const rawUrl = typeof part.image_url === "string" ? part.image_url : (part.image_url?.url ?? (typeof part.image === "string" ? part.image : part.image?.url) ?? part.url);
+	if (typeof rawUrl === "string") {
+		const inline = parseDataUrl(rawUrl);
+		if (inline) return inline;
+		const trimmed = rawUrl.trim();
+		if (keepRemote && /^https:\/\/\S+$/i.test(trimmed)) return { type: "remote_image", url: trimmed };
+		return null;
+	}
+	const rawData = (part.source?.type === "base64" ? part.source.data : undefined) ?? part.data ?? part.b64_json;
+	if (typeof rawData === "string" && rawData.trim()) {
+		const inline = parseDataUrl(rawData);
+		if (inline) return inline;
+		const data = rawData.replace(/\s+/g, "");
+		const mime = part.source?.media_type ?? part.media_type ?? part.mime_type ?? part.mime;
+		if (data) return { type: "image", mime: typeof mime === "string" && mime.trim() ? mime.trim().toLowerCase() : "image/jpeg", data };
+	}
+	return null;
 }
 
 /**
  * 把请求体里的 input 转成内部消息。
  * 用户说的话会先去掉「嘿 Siri」和「问千问」这类唤起说法（见 cleanSpeech）；之前的回答如果是我们返回过的 JSON，还原成正文（见 unwrapReply）。
  * @param {object} body 请求体 JSON
- * @param {{clean?:boolean}} [options] clean 为 false 时不清理用户的话（写作工具里是打字输入的要求，不是语音）
+ * @param {{clean?:boolean,keepRemote?:boolean}} [options] clean 为 false 时不清理用户的话（写作工具里是打字输入的要求，不是语音）；keepRemote 为 true 时保留 https 远程图片地址供后续下载转 base64
  * @returns {{role:string,parts:object[]}[]} 没有有效内容的消息会被丢掉
  */
-export function parseSiriRequest(body, { clean = true } = {}) {
+export function parseSiriRequest(body, { clean = true, keepRemote = false } = {}) {
 	const messages = [];
 	for (const item of Array.isArray(body?.input) ? body.input : []) {
-		if (item?.type !== "message" || !item.message) continue;
-		const { role, content } = item.message;
+		if (!item || typeof item !== "object") continue;
+		if (["image_url", "input_image", "image"].includes(item.type)) {
+			const image = parseImagePart(item, keepRemote);
+			if (image) messages.push({ role: "user", parts: [image] });
+			continue;
+		}
+		const msg = item.type === "message" ? (item.message ?? ("content" in item ? item : null)) : null;
+		if (!msg) continue;
+		const { role, content } = msg;
 		const parts = [];
 		for (const part of typeof content === "string" ? [{ text: content }] : Array.isArray(content) ? content : []) {
-			if (part?.type === "image_url") {
-				const image = typeof part.image_url?.url === "string" ? parseDataUrl(part.image_url.url) : null;
-				if (image) parts.push(image);
+			const image = parseImagePart(part, keepRemote);
+			if (image) {
+				parts.push(image);
 			} else if (typeof part?.text === "string" && part.text.trim()) {
 				const value = role === "assistant" ? unwrapReply(part.text) : clean ? cleanSpeech(part.text) : part.text;
 				if (value.trim()) parts.push({ type: "text", text: value });
@@ -122,7 +157,7 @@ export function parseSiriRequest(body, { clean = true } = {}) {
  * @returns {{role:string,parts:object[]}[]} 新数组，不修改入参
  */
 export function stripImages(messages, notice = IMAGE_NOTICE) {
-	return messages.map(m => ({ ...m, parts: m.parts.map(p => (p.type === "image" ? { type: "text", text: notice } : p)) }));
+	return messages.map(m => ({ ...m, parts: m.parts.map(p => (p.type === "image" || p.type === "remote_image" ? { type: "text", text: notice } : p)) }));
 }
 
 /**

@@ -4,7 +4,7 @@
 
 For Surge, Loon, Quantumult X, Stash, and Shadowrocket: replace Siri's general Q&A and image generation (normally sent to Qwen) with your own LLM. **No server required.**
 
-Supports Grok, Claude, GPT, Gemini, DeepSeek, and any OpenAI-compatible or Claude-format relay. You can also add any number of [custom providers](#custom-providers) in the settings panel (OpenAI-compatible, OpenAI Responses, Claude format, Azure OpenAI; common services include templates, so you do not need to look up endpoints). API keys and model names can be set in module arguments, or changed and tested in the [settings panel](#settings-panel) opened in a mobile browser; check the Surge panel for status. The script is based on [util](https://github.com/NSNanoCat/util) (`fetch` / `done` / `Storage` / `Console` / `time`).
+Supports Grok, Claude, GPT, **ChatGPT subscription (Codex OAuth keyless sign-in)**, Gemini, DeepSeek, and any OpenAI-compatible or Claude-format relay. You can also add any number of [custom providers](#custom-providers) in the settings panel (OpenAI-compatible, OpenAI Responses, Claude format, Azure OpenAI; common services include templates, so you do not need to look up endpoints). API keys and model names can be set in module arguments, or changed and tested in the [settings panel](#settings-panel) opened in a mobile browser; check the Surge panel for status. The script is based on [util](https://github.com/NSNanoCat/util) (`fetch` / `done` / `Storage` / `Console` / `time`).
 
 ## How It Works
 
@@ -82,10 +82,11 @@ These arguments can also be changed in the [settings panel](#settings-panel); it
 
 | Argument | Description |
 | --- | --- |
-| `Provider` | Which provider to use: `grok` / `claude` / `openai` / `gemini` / `deepseek` / `relay` |
+| `Provider` | Which provider to use: `grok` / `claude` / `openai` / `codex` (ChatGPT subscription) / `gemini` / `deepseek` / `relay` |
 | `GrokKey`, `GrokModel` | Grok API key and model name |
 | `ClaudeKey`, `ClaudeModel` | Claude API key and model name |
 | `OpenAIKey`, `OpenAIModel` | GPT API key and model name |
+| `CodexKey`, `CodexModel` | ChatGPT subscription Refresh Token (recommended to sign in via Device Code in the settings panel and leave empty here) and model name (default `gpt-6.2-sol`) |
 | `GeminiKey`, `GeminiModel` | Gemini API key and model name |
 | `DeepSeekKey`, `DeepSeekModel` | DeepSeek API key and model name |
 | `RelayURL`, `RelayKey`, `RelayModel`, `RelayFormat` | General relay: URL, key, model name, and format (`openai`, `responses`, or `anthropic`) |
@@ -99,10 +100,11 @@ These arguments can also be changed in the [settings panel](#settings-panel); it
 | `Timeout` | Maximum wait in seconds, from 10 to 110, default 60. If the connection is closed by the peer (EOF, connection reset, etc.), it retries once if at least 10 seconds remain; if upstream returns 503 (model too busy), it retries after 1 second under the same condition. Timeouts and other errors are not retried |
 | `Policy` | Which policy group to use for model requests; leave empty to select automatically by rules |
 | `AccountText` | Text shown for the account name on the settings page, see below |
+| `ShowModel` | Append model name to answers: `0` (off) by default; set to `1` to append the actual served model ID at the end of Siri and Visual Intelligence answers |
 | `EnableChat`, `EnableCompose`, `EnableVision`, `EnableAccount` | Takeover switches: Siri conversation, Writing Tools, Visual Intelligence, and settings-page account name. Default `1` (on); set to `0` to pass through to Qwen. See [Takeover Switches](#takeover-switches) |
 | `LogLevel` | Log level, default `WARN` |
 
-- **The API key must be a developer-platform API key.** Web subscription logins for Claude or ChatGPT do not work.
+- **Official API providers (`grok`, `claude`, `openai`, `gemini`, `deepseek`) use developer-platform API keys.** To use a **ChatGPT subscription (Plus / Pro / Team)** without a server, select **ChatGPT subscription (`codex`)** and sign in directly via Device Code or OAuth PKCE in the settings panel; tokens auto-refresh locally on device.
 - Default model names are only references; change them to names your account can use.
 - Four built-in presets add a default thinking parameter to conversation requests when `ThinkingLevel` is left empty (and can be overridden per model via "Thinking intensity" in the settings panel): Grok (via the Responses API) `grok-4.3` through `grok-4.7` default to `reasoning: {"effort": "low"}` (the default strength takes ten-plus seconds or longer); Gemini 3 / 4 non-`lite` models (such as `gemini-4-neon`) default to `generationConfig.thinkingConfig.thinkingLevel: "LOW"` (default `HIGH` / `MEDIUM` often exceeds Siri and Visual Intelligence non-streaming timeouts; `flash-lite` keeps its default `minimal`); DeepSeek defaults to `thinking: {"type": "disabled"}` (thinking is on by default, and requests with tools must return all historical thinking content or they get a 400; turning it off behaves like the original `deepseek-chat`); ChatGPT's default model `gpt-6-luna` defaults to `reasoning: {"effort": "low"}` (the official default `medium` is slow without streaming; pick a level under "Thinking intensity" for deeper reasoning), and other models such as `gpt-6.2-sol` send nothing. For any other parameters, use a custom provider's "Extra request body arguments".
 - Do not use English double quotes in module argument text. Characters such as `& = % +` are safe. (Writing system prompts in the settings panel has no such restriction.)

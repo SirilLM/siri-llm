@@ -89,6 +89,8 @@ button.row{border:0;background:none;text-align:left}
 .row.disclosure{cursor:pointer;-webkit-user-select:none;user-select:none}
 .row.disclosure[aria-expanded=true] .chev{transform:rotate(90deg)}
 .sublabel{margin-bottom:6px;font-size:12.5px;font-weight:500;color:var(--muted)}
+.code-box{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border:.5px solid var(--line-strong);border-radius:9px;background:var(--field)}
+.code-text{font-size:20px;font-weight:700;letter-spacing:.08em;-webkit-user-select:all;user-select:all}
 .row.block .hint{margin-top:6px}
 .group-title{margin:16px 4px 6px;font-size:12px;font-weight:500;color:var(--muted)}
 .sheet-body>.group-title:first-child{margin-top:0}

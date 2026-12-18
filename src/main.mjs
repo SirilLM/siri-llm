@@ -1,9 +1,10 @@
 import { secondsLeft } from "./budget.mjs";
+import { bytesToBase64, describeImage } from "./bytes.mjs";
 import { BLANK_REFINEMENTS, composeSystem, splitCompose } from "./compose.mjs";
 import { defaultSystemPrompt, resolveConfig } from "./config.mjs";
 import { FEATURE_NAMES, identifyFeature, isEnabled } from "./features.mjs";
 import { headerOf } from "./headers.mjs";
-import { IMAGE_TOOL, canEditImages, generateImage, publishImage, sourceImages } from "./image.mjs";
+import { IMAGE_TOOL, MAX_IMAGE_BYTES, canEditImages, downloadImage, generateImage, publishImage, sourceImages } from "./image.mjs";
 import { callModel, imageRejected, toolsRejected } from "./llm.mjs";
 import { complete, log, setLogLevel } from "./log.mjs";
 import { notify } from "./notify.mjs";
@@ -57,11 +58,44 @@ function readRequest(raw, headers) {
 		log.debug("Siri 请求结构：", JSON.stringify(describeShape(body)));
 		const format = { ...detectRequest(body), feature: identifyFeature(headerOf(headers, "user-agent"), body) };
 		// 只有 Siri 的话是语音转写出来的，才需要去掉「问千问」这类唤起说法；写作工具里是打字输入的要求，视觉智能是照片
-		const messages = parseSiriRequest(body, { clean: format.feature === "chat" });
+		const messages = parseSiriRequest(body, { clean: format.feature === "chat", keepRemote: true });
 		return messages.length ? { messages, ...format } : null;
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * 若 Siri 请求中携带了 https 远程图片地址（如先上传到 OSS 的临时链接），在本地拉取并转为内联 base64，兼容仅接受 data URL 的服务商（如 Codex）。
+ * @param {{role:string,parts:object[]}[]} messages 内部消息
+ * @param {{timeout:number,policy?:string}} options 超时与策略
+ * @returns {Promise<{role:string,parts:object[]}[]>} 解析后的消息（拉取失败的远程图片会被剔除并记警告）
+ */
+async function resolveRemoteImages(messages, { timeout, policy }) {
+	if (!messages.some(m => m.parts.some(p => p.type === "remote_image"))) return messages;
+	const out = [];
+	for (const message of messages) {
+		const parts = [];
+		for (const part of message.parts) {
+			if (part.type !== "remote_image") {
+				parts.push(part);
+				continue;
+			}
+			try {
+				const bytes = await downloadImage(part.url, { timeout: Math.min(15, Math.max(5, timeout)), policy });
+				if (bytes.length > 0 && bytes.length <= MAX_IMAGE_BYTES) {
+					const info = describeImage(bytes);
+					parts.push({ type: "image", mime: info.known ? info.mime : "image/jpeg", data: bytesToBase64(bytes) });
+				} else {
+					log.warn(`远程图片为空或过大（字节 ${bytes.length}）`);
+				}
+			} catch (error) {
+				log.warn(`远程图片拉取异常：${reasonOf(error)}`);
+			}
+		}
+		if (parts.length) out.push({ ...message, parts });
+	}
+	return out;
 }
 
 /**
@@ -129,7 +163,7 @@ async function compose(cfg, messages, started) {
 	try {
 		const reply = await callModel(cfg, input, { system: composeSystem(cfg.composePrompt), timeout: secondsLeft(started, cfg.timeout) });
 		const { body, refinements } = splitCompose(reply.text);
-		return body ? { ok: true, kind: "text", text: body, refinements } : { ...failure(cfg, "模型没有返回内容。"), refinements: BLANK_REFINEMENTS };
+		return body ? { ok: true, kind: "text", text: body, refinements, ...(reply.servedModel && { servedModel: reply.servedModel }) } : { ...failure(cfg, "模型没有返回内容。"), refinements: BLANK_REFINEMENTS };
 	} catch (error) {
 		return { ...failure(cfg, reasonOf(error)), refinements: BLANK_REFINEMENTS };
 	}
@@ -148,7 +182,7 @@ async function see(cfg, messages, started) {
 	try {
 		const reply = await askModel(cfg, messages, { serverTools: cfg.serverTools, system: cfg.visionPrompt }, left);
 		const text = reply.text.trim();
-		return text ? { ok: true, kind: "text", text, ...(reply.annotations && { annotations: reply.annotations }) } : failure(cfg, "模型没有返回内容。");
+		return text ? { ok: true, kind: "text", text, ...(reply.annotations && { annotations: reply.annotations }), ...(reply.servedModel && { servedModel: reply.servedModel }) } : failure(cfg, "模型没有返回内容。");
 	} catch (error) {
 		return failure(cfg, reasonOf(error), imageHint(error));
 	}
@@ -179,7 +213,7 @@ async function converse(cfg, messages, started) {
 	const fail = reason => failure(cfg, reason);
 	const canDraw = cfg.image?.ok === true;
 	const split = Boolean(cfg.toolsExclusive && canDraw && cfg.serverTools);
-	const isDefaultDrawPrompt = cfg.system === defaultSystemPrompt(true);
+	const isDefaultDrawPrompt = cfg.system.startsWith(defaultSystemPrompt(true));
 	const tools = canDraw ? (split ? [IMAGE_TOOL, SEARCH_TOOL] : [IMAGE_TOOL]) : undefined;
 	const serverTools = split ? undefined : cfg.serverTools;
 	const system = split && isDefaultDrawPrompt ? `${cfg.system}\n${PROMPT_SEARCH}` : undefined;
@@ -202,7 +236,7 @@ async function converse(cfg, messages, started) {
 		}
 	}
 	const text = reply.text.trim();
-	return text ? { ok: true, kind: "text", text, ...(reply.annotations && { annotations: reply.annotations }) } : fail("模型没有返回内容。");
+	return text ? { ok: true, kind: "text", text, ...(reply.annotations && { annotations: reply.annotations }), ...(reply.servedModel && { servedModel: reply.servedModel }) } : fail("模型没有返回内容。");
 }
 
 /**
@@ -263,24 +297,29 @@ export async function run() {
 			recordPass(feature);
 			return finish({});
 		}
-		const { session, messages } = openSession(globalThis.$request?.url, request.messages);
 		const cfg = resolveConfig(args);
 		const started = Date.now();
+		const asked = cfg.ok && cfg.vision ? await resolveRemoteImages(request.messages, { timeout: cfg.timeout, policy: cfg.policy }) : request.messages;
+		const { session, messages } = openSession(globalThis.$request?.url, asked);
+		if (!messages.length) return finish({});
+		const photos = messages.flatMap(m => m.parts).filter(p => p.type === "image").length;
 		const outcome = cfg.ok ? await (mode === "compose" ? compose : feature === "vision" ? see : converse)(cfg, messages, started) : { ok: false, kind: "text", text: lines("还没配置好", `原因：${cfg.error}`, `处理：${FIX_HINT}`), error: cfg.error };
 		const ms = Date.now() - started;
-		recordRequest({ ok: outcome.ok, kind: outcome.kind, feature, provider: cfg.provider, label: cfg.label, model: cfg.model, ms, chars: outcome.text.length, error: outcome.error });
-		log.info(`${outcome.kind === "image" ? "绘图" : ACTION[feature]} ${cfg.label ?? "-"} ${cfg.model ?? "-"} ${outcome.ok ? "成功" : `失败：${outcome.error}`} · ${ms} 毫秒 · ${outcome.text.length} 字`);
+		const loggedModel = outcome.servedModel && outcome.servedModel !== cfg.model ? `${cfg.model} (${outcome.servedModel})` : cfg.model;
+		recordRequest({ ok: outcome.ok, kind: outcome.kind, feature, provider: cfg.provider, label: cfg.label, model: loggedModel, ms, chars: outcome.text.length, ...(photos > 0 && { photos }), error: outcome.error });
+		log.info(`${outcome.kind === "image" ? "绘图" : ACTION[feature]} ${cfg.label ?? "-"} ${loggedModel ?? "-"} ${outcome.ok ? "成功" : `失败：${outcome.error}`} · ${ms} 毫秒 · ${outcome.text.length} 字`);
 
 		if (outcome.ok) {
-			// 模型看不见照片就不存：存了也用不上，还占着本地存储；生成图只存本地引用，供追问连续改图使用
+			// 模型看不见照片就不存：存了也用不上，还占着本地存储；生成图只存本地引用，供追问连续改图使用；存入上下文的是不带末尾角标的纯净回答
 			const talk = cfg.vision ? messages : stripImages(messages, IMAGE_GONE);
 			const assistantParts = [{ type: "text", text: outcome.text }];
 			if (outcome.kind === "image" && outcome.image?.id) assistantParts.push({ type: "image_ref", id: outcome.image.id, mime: outcome.image.mime });
 			rememberConversation(session.id, [...talk, { role: "assistant", parts: assistantParts }]);
 		}
 
+		const shown = cfg.ok && cfg.showModel && mode !== "compose" && outcome.ok && outcome.kind === "text" ? { ...outcome, text: `${outcome.text}\n\n[${outcome.servedModel || cfg.model}]` } : outcome;
 		const continueUrl = cfg.site || FALLBACK_SITE;
-		const body = buildBody({ mode, feature, contentKey, outcome, messages, continueUrl, session });
+		const body = buildBody({ mode, feature, contentKey, outcome: shown, messages, continueUrl, session });
 		finish({ response: { status: 200, headers: SSE_HEADERS, body } });
 	} catch (error) {
 		log.error(reasonOf(error));

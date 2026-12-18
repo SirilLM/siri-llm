@@ -11,6 +11,7 @@ import { statSync } from "node:fs";
 import { createServer } from "node:http";
 import { crc32, deflateSync } from "node:zlib";
 import { surge } from "../test/surge-global.mjs";
+import { CODEX_DEFAULT_MODELS } from "../src/codex-auth.mjs";
 import { ENTRY_PATH, OAUTH_HOST } from "../src/constants.mjs";
 import { recordPass, recordRequest, recordTest } from "../src/state.mjs";
 import { run } from "../src/web.mjs";
@@ -64,10 +65,37 @@ const json = (res, body, status = 200) => {
 	res.end(JSON.stringify(body));
 };
 
-/** 假的服务商：对话、画图、模型列表、余额 */
+const fakeJwt = payload => `eyJhbGciOiJSUzI1NiJ9.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.sig`;
+
+/** 假的服务商：对话、画图、模型列表、余额、以及模拟的 ChatGPT 订阅 OAuth 与 Responses 接口 */
+let fakeDeviceApproved = false;
 const provider = await startUpstream(async (req, res) => {
 	await sleep(Number(process.env.DELAY) || 700);
 	const path = req.url.split("?")[0];
+	if (path === "/api/accounts/deviceauth/usercode") {
+		fakeDeviceApproved = true;
+		return json(res, { device_auth_id: "dev_preview_123", user_code: "SIRI-2026", interval: 5 });
+	}
+	if (path === "/api/accounts/deviceauth/token") {
+		return fakeDeviceApproved ? json(res, { authorization_code: "code_preview_123", code_verifier: "verifier_preview_123" }) : json(res, { error: "authorization_pending" }, 403);
+	}
+	if (path === "/oauth/token") {
+		const exp = Math.floor(Date.now() / 1000) + 3600;
+		const access = fakeJwt({ exp, email: "preview@chatgpt.com", "https://api.openai.com/auth": { chatgpt_account_id: "acc_preview_8899", chatgpt_plan_type: "plus" } });
+		return json(res, { access_token: access, refresh_token: "rt_preview_123456", id_token: access, expires_in: 3600 });
+	}
+	if (path === "/backend-api/codex/models") {
+		return json(res, { models: CODEX_DEFAULT_MODELS.map(slug => ({ slug })) });
+	}
+	if (path === "/backend-api/wham/usage") {
+		return json(res, { plan_type: "plus", rate_limit: { limit_reached: false, primary_window: { used_percent: 18 } } });
+	}
+	if (path === "/backend-api/codex/responses") {
+		const last = req.body?.input?.filter(item => item.role === "user").at(-1)?.content?.[0]?.text ?? "";
+		res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" });
+		res.end(`data: ${JSON.stringify({ type: "response.output_text.delta", delta: `这是模拟 ChatGPT 订阅的回答。\n你问的是：${last}` })}\n\ndata: [DONE]\n\n`);
+		return;
+	}
 	if (path.endsWith("/chat/completions")) {
 		const system = req.body.messages.find(message => message.role === "system")?.content ?? "";
 		const user = req.body.messages.filter(message => message.role === "user").at(-1)?.content ?? "";
@@ -78,8 +106,8 @@ const provider = await startUpstream(async (req, res) => {
 	if (path === "/user/balance") return json(res, { is_available: true, balance_infos: [{ currency: "CNY", total_balance: "88.80" }] });
 	json(res, { error: { message: `假服务没有 ${path}` } }, 404);
 });
-// 官方的 DeepSeek 地址指到假服务，这样选 DeepSeek 时也能看到余额
-surge.route = url => url.replace("https://api.deepseek.com", provider.url);
+// 官方的 DeepSeek 和 ChatGPT 订阅地址指到假服务，这样本地预览时也能完整体验登录与额度
+surge.route = url => url.replace("https://api.deepseek.com", provider.url).replace("https://auth.openai.com", provider.url).replace("https://chatgpt.com", provider.url);
 
 /** 模块参数：相当于用户在 Surge 里填的。选「中转」就是本地假服务 */
 const ARGUMENT = argString({

@@ -1,3 +1,4 @@
+import { ensureCodexConfig } from "./codex-auth.mjs";
 import { USER_AGENT } from "./constants.mjs";
 import { fetch, wait } from "./deps.mjs";
 import { headerOf } from "./headers.mjs";
@@ -168,6 +169,21 @@ const anthropicBlock = part => (part.type === "text" ? { type: "text", text: par
  */
 const responsesPart = (role, part) => (part.type === "text" ? { type: role === "assistant" ? "output_text" : "input_text", text: part.text } : { type: "input_image", image_url: `data:${part.mime};base64,${part.data}` });
 
+/**
+ * 内部消息 → ChatGPT 订阅（Codex Responses）的 input 条目。
+ * 对齐 codex-rs 的 ResponseItem::Message 结构：显式带 type:"message"，图片块带 detail:"auto"；
+ * 视觉智能首次请求只有照片没有文字时补一句识图指令，避免部分推理模型忽略无文字的图片轮次；assistant 轮次绝不混入 input_image。
+ * @param {{role:string,parts:object[]}} message 内部消息
+ * @returns {{type:"message",role:string,content:object[]}} Codex input 条目
+ */
+function codexMessage(m) {
+	const parts = modelParts(m.parts);
+	if (m.role === "assistant") return { type: "message", role: "assistant", content: parts.filter(p => p.type === "text").map(p => ({ type: "output_text", text: p.text })) };
+	const content = parts.map(p => (p.type === "text" ? { type: "input_text", text: p.text } : { type: "input_image", image_url: `data:${p.mime};base64,${p.data}`, detail: "auto" }));
+	if (content.length > 0 && content.every(p => p.type === "input_image")) content.push({ type: "input_text", text: "请识别并说明这张图片。" });
+	return { type: "message", role: "user", content };
+}
+
 /** 内部 part → Gemini 原生 part（文字或 inlineData 图片） */
 const geminiPart = part => (part.type === "text" ? { text: part.text } : { inlineData: { mimeType: part.mime, data: part.data } });
 
@@ -236,6 +252,13 @@ export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens,
 		if (geminiTools.length > 0) body.tools = geminiTools;
 		return { url: geminiEndpoint(cfg.baseURL, cfg.model), headers, body: JSON.stringify({ ...body, ...restBody }) };
 	}
+	if (cfg.format === "codex") {
+		// ChatGPT 订阅（Codex OAuth）后端强制要求 stream:true 与 store:false，且不接受 max_output_tokens
+		const codexReqHeaders = mergeHeaders(headers, { Accept: "text/event-stream" });
+		const body = { model: cfg.model, stream: true, store: false, instructions: system, input: messages.map(codexMessage) };
+		setTools(body, tools, serverTools, t => ({ type: "function", name: t.name, description: t.description, parameters: t.parameters }));
+		return { url: endpoint(cfg.baseURL, "/responses"), headers: codexReqHeaders, body: JSON.stringify({ ...body, ...cfg.body }) };
+	}
 	if (cfg.format === "responses") {
 		// store: false —— 不让服务商替你保存这次对话
 		const body = { model: cfg.model, stream: false, store: false, instructions: system, input: messages.map(m => ({ role: m.role, content: modelParts(m.parts).map(part => responsesPart(m.role, part)) })) };
@@ -298,20 +321,15 @@ function toolArguments(raw) {
  * @returns {{text:string,toolCalls:{name:string,arguments:object}[]}} 回答文本与工具调用
  */
 function extractResponses(json) {
-	const parts = json.output
-		.filter(item => item.type === "message")
-		.flatMap(item => (typeof item.content === "string" ? [{ type: "output_text", text: item.content }] : Array.isArray(item.content) ? item.content : []));
-	const text = parts
-		.filter(part => part.type === "output_text" || part.type === "text")
-		.map(part => part.text ?? "")
-		.join("");
-	const refusal = parts
-		.filter(part => part.type === "refusal")
-		.map(part => part.refusal ?? "")
-		.join("");
+	const msgs = json.output.filter(i => i.type === "message");
+	const finals = msgs.filter(i => i.phase === "final_answer");
+	const clean = finals.length ? finals : msgs.filter(i => i.phase !== "commentary");
+	const parts = (clean.length ? clean : msgs).flatMap(i => (typeof i.content === "string" ? [{ type: "output_text", text: i.content }] : Array.isArray(i.content) ? i.content : []));
+	const text = parts.filter(p => p.type === "output_text" || p.type === "text").map(p => p.text ?? "").join("");
+	const refusal = parts.filter(p => p.type === "refusal").map(p => p.refusal ?? "").join("");
 	return {
 		text: text || refusal || (typeof json.output_text === "string" ? json.output_text : ""),
-		toolCalls: json.output.filter(item => item.type === "function_call").map(item => ({ name: item.name, arguments: toolArguments(item.arguments) })),
+		toolCalls: json.output.filter(i => i.type === "function_call").map(i => ({ name: i.name, arguments: toolArguments(i.arguments) })),
 	};
 }
 
@@ -421,15 +439,19 @@ function extractAnswer(json) {
 	};
 }
 
+/** 从响应 JSON（含 Responses / Anthropic 流式事件）中提取服务端真实执行的底层模型快照 ID */
+const extractServedModel = j => [j?.model, j?.response?.model, j?.message?.model, j?.modelVersion].find(v => typeof v === "string" && v.trim())?.trim() || "";
+
 /**
- * 回答和工具调用之外，再带上网址引用（没有引用就不带 annotations）。
+ * 回答和工具调用之外，再带上网址引用与服务端回传的实际模型名（没有就不带）。
  * @param {object} json 解析后的响应
- * @returns {{text:string,toolCalls:{name:string,arguments:object}[],annotations?:object[]}} 回答、工具调用和引用
+ * @returns {{text:string,toolCalls:{name:string,arguments:object}[],annotations?:object[],servedModel?:string}} 回答、工具调用、引用和真实模型名
  */
 function extractReply(json) {
 	const reply = extractAnswer(json);
 	const annotations = extractAnnotations(json);
-	return annotations.length > 0 ? { ...reply, annotations } : reply;
+	const servedModel = extractServedModel(json);
+	return { ...reply, ...(annotations.length > 0 && { annotations }), ...(servedModel && { servedModel }) };
 }
 
 /**
@@ -457,18 +479,52 @@ function parseReplyBody(body, status, contentType) {
 	if (/^\s*(data|event):/.test(body)) {
 		const annotations = [];
 		const seen = new Set();
-		const text = body
-			.split(/\r?\n\r?\n/)
-			.flatMap(block => block.split(/\r?\n/).filter(line => line.startsWith("data:")))
-			.map(line => line.slice(5).trim())
-			.filter(data => data && data !== "[DONE]")
-			.map(data => {
-				const chunk = JSON.parse(data);
-				extractAnnotations(chunk, annotations, seen);
-				return extractAnswer(chunk).text;
-			})
-			.join("");
-		return { text, toolCalls: [], ...(annotations.length > 0 && { annotations }) };
+		const toolCalls = [];
+		const seenCalls = new Set();
+		const skip = new Set();
+		const doneItems = [];
+		let completedItems = [];
+		let completedText = "";
+		let servedModel = "";
+		const allDeltas = [];
+		const answerDeltas = [];
+		const pushCall = item => {
+			if (item?.type !== "function_call" || !item.name) return;
+			const id = item.call_id || item.id || `${item.name}:${item.arguments ?? ""}`;
+			if (!seenCalls.has(id)) (seenCalls.add(id), toolCalls.push({ name: item.name, arguments: toolArguments(item.arguments) }));
+		};
+		const markSkip = c => {
+			if (c.item?.phase === "commentary") {
+				if (c.item.id) skip.add(c.item.id);
+				if (typeof c.output_index === "number") skip.add(c.output_index);
+			}
+		};
+		for (const line of body.split(/\r?\n/)) {
+			const data = line.startsWith("data:") ? line.slice(5).trim() : "";
+			if (!data || data === "[DONE]") continue;
+			const chunk = JSON.parse(data);
+			extractAnnotations(chunk, annotations, seen);
+			servedModel = extractServedModel(chunk) || servedModel;
+			if (chunk?.type === "response.output_item.added") markSkip(chunk);
+			if (chunk?.type === "response.output_item.done") {
+				pushCall(chunk.item);
+				if (chunk.item?.type === "message") (doneItems.push(chunk.item), markSkip(chunk));
+			}
+			if ((chunk?.type === "response.completed" || chunk?.type === "response.done") && Array.isArray(chunk.response?.output)) {
+				for (const item of chunk.response.output) pushCall(item);
+				if (chunk.response.output.length > 0) completedItems = chunk.response.output;
+				completedText = extractResponses(chunk.response).text || completedText;
+			}
+			const piece = extractAnswer(chunk).text;
+			if (piece) {
+				allDeltas.push(piece);
+				if (!(chunk?.type === "response.output_text.delta" && (skip.has(chunk.item_id) || skip.has(chunk.output_index)))) answerDeltas.push(piece);
+			}
+		}
+		const finalItems = completedItems.length > 0 ? completedItems : doneItems;
+		const phasedText = finalItems.some(item => item?.phase === "final_answer" || item?.phase === "commentary") ? extractResponses({ output: finalItems }).text : "";
+		const text = phasedText || answerDeltas.join("") || allDeltas.join("") || completedText || (doneItems.length > 0 ? extractResponses({ output: doneItems }).text : "");
+		return { text, toolCalls, ...(annotations.length > 0 && { annotations }), ...(servedModel && { servedModel }) };
 	}
 	let json;
 	try {
@@ -503,13 +559,31 @@ export function stripThinking(text) {
  * @throws {UpstreamError} 网络失败、非 2xx、上游报错时，message 是可直接给用户看的中文
  */
 export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeout, tools, serverTools, now = new Date(), system = cfg.system } = {}) {
+	let active;
+	try {
+		active = await ensureCodexConfig(cfg, { timeout });
+	} catch (error) {
+		throw new UpstreamError(failureText(error));
+	}
 	// 每次请求都在系统提示词最后附上手机上的当前时间（见 src/now.mjs）
-	const request = buildRequest(cfg, `${system}\n\n${describeNow(now)}`, messages, { ...(maxTokens !== undefined && { maxTokens }), tools, serverTools });
+	const fullSystem = `${system}\n\n${describeNow(now)}`;
+	const send = current => {
+		const request = buildRequest(current, fullSystem, messages, { ...(maxTokens !== undefined && { maxTokens }), tools, serverTools });
+		return fetchWithRetry({ url: request.url, method: "POST", headers: request.headers, body: request.body, timeout, ...(current.policy && { policy: current.policy }) });
+	};
 	let response;
 	try {
-		response = await fetchWithRetry({ url: request.url, method: "POST", headers: request.headers, body: request.body, timeout, ...(cfg.policy && { policy: cfg.policy }) });
+		response = await send(active);
 	} catch (error) {
 		throw new UpstreamError(`连不上模型服务：${failureText(error)}`);
+	}
+	if (response.status === 401 && cfg.provider === "codex") {
+		try {
+			const refreshed = await ensureCodexConfig(cfg, { force: true, timeout });
+			if (refreshed.key && refreshed.key !== active.key) response = await send(refreshed);
+		} catch {
+			// 刷新失败时保留原 401 响应给用户看
+		}
 	}
 	return parseResponse(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"));
 }

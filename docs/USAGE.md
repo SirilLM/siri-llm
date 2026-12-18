@@ -4,7 +4,7 @@
 
 Surge、Loon、Quantumult X、Stash、Shadowrocket 通用：把 Siri 的通用问答和画图（原本转给千问）改成用你自己的大模型。**不需要服务器**。
 
-支持 Grok、Claude、GPT、Gemini、DeepSeek，以及任何 OpenAI 兼容或 Claude 格式的中转；还可以在设置面板里添加任意多份[自定义服务商](#自定义服务商)（OpenAI 兼容、OpenAI Responses、Claude 格式、Azure OpenAI，常用服务有模板，不用自己查地址）。密钥和模型名可以在模块参数里填，也可以在手机浏览器里打开的[设置面板](#设置面板)里改和测试；状态看 Surge 面板。脚本基于 [util](https://github.com/NSNanoCat/util)（`fetch` / `done` / `Storage` / `Console` / `time`）。
+支持 Grok、Claude、GPT、**ChatGPT 订阅（Codex OAuth 免密钥登录）**、Gemini、DeepSeek，以及任何 OpenAI 兼容或 Claude 格式的中转；还可以在设置面板里添加任意多份[自定义服务商](#自定义服务商)（OpenAI 兼容、OpenAI Responses、Claude 格式、Azure OpenAI，常用服务有模板，不用自己查地址）。密钥和模型名可以在模块参数里填，也可以在手机浏览器里打开的[设置面板](#设置面板)里改和测试；状态看 Surge 面板。脚本基于 [util](https://github.com/NSNanoCat/util)（`fetch` / `done` / `Storage` / `Console` / `time`）。
 
 ## 工作原理
 
@@ -82,10 +82,11 @@ security dump-trust-settings -d
 
 | 参数 | 说明 |
 | --- | --- |
-| `Provider` | 现在用哪一家：`grok` / `claude` / `openai` / `gemini` / `deepseek` / `relay` |
+| `Provider` | 现在用哪一家：`grok` / `claude` / `openai` / `codex`（ChatGPT 订阅） / `gemini` / `deepseek` / `relay` |
 | `GrokKey`、`GrokModel` | Grok 的密钥和模型名 |
 | `ClaudeKey`、`ClaudeModel` | Claude 的密钥和模型名 |
 | `OpenAIKey`、`OpenAIModel` | GPT 的密钥和模型名 |
+| `CodexKey`、`CodexModel` | ChatGPT 订阅的 Refresh Token（推荐在设置面板直接点「设备码登录」，这里可留空）和模型名（默认 `gpt-6.2-sol`） |
 | `GeminiKey`、`GeminiModel` | Gemini 的密钥和模型名 |
 | `DeepSeekKey`、`DeepSeekModel` | DeepSeek 的密钥和模型名 |
 | `RelayURL`、`RelayKey`、`RelayModel`、`RelayFormat` | 普通中转：地址、密钥、模型名、格式（`openai`、`responses` 或 `anthropic`） |
@@ -99,10 +100,11 @@ security dump-trust-settings -d
 | `Timeout` | 最多等多少秒，范围 10 到 110，默认 60。连接被对方断开（EOF、连接被重置之类）时，剩下的时间不少于 10 秒就重发一次；上游回 503（模型太忙）时，同样条件下隔 1 秒再发一次。超时和其他错误不重发 |
 | `Policy` | 请求模型时走哪个策略组，留空按规则自动选 |
 | `AccountText` | 设置页里账号名处显示的文字，见下文 |
+| `ShowModel` | 回答末尾显示模型名：默认 `0`（关闭），填 `1` 时在 Siri 对话与视觉智能回答末尾附上实际响应的具体模型名 |
 | `EnableChat`、`EnableCompose`、`EnableVision`、`EnableAccount` | 接管开关：Siri 对话、写作工具、视觉智能、设置页账号名。默认 `1`（打开），填 `0` 就原样交给千问，见[接管开关](#接管开关) |
 | `LogLevel` | 日志等级，默认 `WARN` |
 
-- **密钥必须是开发者平台的 API 密钥。** Claude、ChatGPT 的网页版订阅登录不能用。
+- **官方 API 服务商（`grok`、`claude`、`openai`、`gemini`、`deepseek`）填的是开发者平台 API 密钥。** 如果想用 **ChatGPT 订阅（Plus / Pro / Team）**，请把服务商选为 **ChatGPT 订阅（`codex`）**，在设置面板里直接用设备码或网页授权登录，令牌会在手机本地自动续期，无需额外部署中转服务器。
 - 模型名默认值只是参考，请改成你的账号能用的名称。
 - 四家内置预设会在对话请求里默认带思考强度参数（留空即走自动策略，也可在设置面板「模型」页的「思考强度」里按所选模型直接调整）：Grok（走 Responses 接口）的 `grok-4.3` 到 `grok-4.7` 默认 `reasoning: {"effort": "low"}`（默认强度要等十几秒甚至更久）；Gemini 的 `gemini-3` / `gemini-4` 非 `lite` 型号（如 `gemini-4-neon`）默认 `generationConfig.thinkingConfig.thinkingLevel: "LOW"`（默认 `HIGH` / `MEDIUM` 在非流式下易触发 Siri 与视觉智能超时；`flash-lite` 默认 `minimal` 不改）；DeepSeek 默认 `thinking: {"type": "disabled"}`（默认开思考，而带工具的请求要回传全部历史思考内容，否则报 400；关掉和原来的 `deepseek-chat` 一样）；ChatGPT 的默认型号 `gpt-6-luna` 默认 `reasoning: {"effort": "low"}`（官方默认 `medium` 在非流式下偏慢，要更深的推理就在「思考强度」里选档位），别的型号（如 `gpt-6.2-sol`）不带。想覆盖更多参数，还可使用自定义服务商的「额外请求体参数」。
 - 模块参数里的文本不要出现英文双引号。`& = % +` 等字符可以放心用。（在设置面板里写系统提示词没有这个限制。）

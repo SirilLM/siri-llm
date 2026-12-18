@@ -1,3 +1,4 @@
+import { codexHeaders, resolveCodexAuth } from "./codex-auth.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "./compose.mjs";
 import { customProviderId, parseProviderId, readCustom, resolveCustom } from "./custom.mjs";
 import { DEFAULT_VISION_PROMPT } from "./vision.mjs";
@@ -187,21 +188,29 @@ function resolveBuiltin(name, text) {
 		format = raw === "claude" ? "anthropic" : raw;
 	}
 	if (!model) return failed(`${preset.label} 的模型名称（${preset.arg}Model）没填。`);
+	const auth = name === "codex" ? resolveCodexAuth({ CodexKey: key }) : null;
+	if (auth && !auth.ready) return failed("ChatGPT 订阅未登录，请在面板登录或填（CodexKey）。");
 	// 自己部署的中转可能不需要密钥，只有官方服务商必须填
-	if (!key && name !== "relay") return failed(`${preset.label} 的密钥（${preset.arg}Key）没填。`);
+	if (!auth && !key && name !== "relay") return failed(`${preset.label} 的密钥（${preset.arg}Key）没填。`);
 	return {
 		ok: true,
 		provider: name,
 		label: preset.label,
 		format,
 		baseURL,
-		key,
+		key: auth ? auth.accessToken || auth.refreshToken : key,
 		model,
 		vision: preset.vision && !preset.textOnly?.test(model),
 		site: name === "relay" ? (/^https?:\/\/[^/]+/i.exec(baseURL)?.[0] ?? "") : preset.site,
 		maxTokensField: preset.maxTokensField,
 		thirdParty: preset.thirdParty === true,
 		...(Object.keys(body).length > 0 && { body }),
+		...(auth && {
+			...(key && { seedKey: key }),
+			...(auth.accountId && { accountId: auth.accountId }),
+			headers: codexHeaders(auth.accountId),
+			oauthSource: auth.source,
+		}),
 	};
 }
 
@@ -227,17 +236,20 @@ export function resolveConfig(args) {
 	const search = text("WebSearch") === "1" ? resolveServerTools(base) : null;
 	const image = resolveImage(args);
 	const maxTokens = Number.parseInt(text("MaxTokens"), 10);
+	const showModel = text("ShowModel") === "1";
+	const identity = base.provider === "codex" || showModel ? `\n你当前运行的具体模型型号是：${base.label}（${base.model}），问及时如实回答。` : "";
 	return {
 		...base,
 		...(search && { serverTools: search.tools, ...(search.exclusive && { toolsExclusive: true }) }),
 		maxTokens: maxTokens > 0 ? maxTokens : undefined,
 		timeout: Math.min(TIMEOUT.max, Math.max(TIMEOUT.min, Number.parseInt(text("Timeout"), 10) || TIMEOUT.default)),
 		policy: text("Policy") || undefined,
-		system: text("SystemPrompt") || defaultSystemPrompt(image?.ok === true),
+		system: text("SystemPrompt") || `${defaultSystemPrompt(image?.ok === true)}${identity}`,
 		composePrompt: text("ComposePrompt") || DEFAULT_COMPOSE_PROMPT,
-		visionPrompt: text("VisionPrompt") || DEFAULT_VISION_PROMPT,
+		visionPrompt: text("VisionPrompt") || `${DEFAULT_VISION_PROMPT}${identity}`,
 		image,
 		accountText: text("AccountText") || DEFAULT_ACCOUNT_TEXT,
+		showModel,
 	};
 }
 

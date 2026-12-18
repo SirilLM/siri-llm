@@ -34,8 +34,25 @@ export function client(boot) {
 	let draft = {};
 	let saving = false;
 	let toastTimer = 0;
+	let codexTimer = 0;
 	/** 只属于界面的临时状态 */
-	const ui = { page: "overview", open: {}, promptMode: {}, modelMeta: { chat: {}, image: {} }, testText: "", testResult: null, testBusy: false, drawText: "", drawResult: null, drawBusy: false, balanceBusy: false, sheet: null };
+	const ui = {
+		page: "overview",
+		open: {},
+		promptMode: {},
+		modelMeta: { chat: {}, image: {} },
+		testText: "",
+		testResult: null,
+		testBusy: false,
+		drawText: "",
+		drawResult: null,
+		drawBusy: false,
+		balanceBusy: false,
+		codexBusy: "",
+		codexInput: "",
+		codexError: "",
+		sheet: null,
+	};
 
 	/** 要当成元素属性（而不是网页标签属性）来设置的几项，它们的当前值和用户的操作有关 */
 	const LIVE = new Set(["value", "disabled", "selected"]);
@@ -217,6 +234,16 @@ export function client(boot) {
 	const button = ({ text, onclick, primary, danger, small, disabled, busy }) =>
 		h("button", { type: "button", class: "btn" + (primary ? " primary" : "") + (danger ? " danger" : "") + (small ? " small" : "") + (busy ? " iconic" : ""), disabled: Boolean(disabled || busy), onclick }, busy ? h("span", { class: "spin" }) : null, text);
 
+	/** 打开外部授权网页的链接按钮（标准新标签页跳转） */
+	const extButton = (text, href) => h("a", { href, target: "_blank", rel: "noopener", class: "btn primary" }, text);
+
+	const PLAIN_INPUT = { autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: "false" };
+	const buttonBox = (open, toggle) => ({ role: "button", tabindex: "0", "aria-expanded": open ? "true" : "false", onclick: toggle, onkeydown: e => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), toggle()) });
+	const chev = size => h("span", { class: "chev" }, icon("chevron", size || 18));
+
+	/** 可折叠展开的一行标题栏 */
+	const disclosureRow = (title, valueText, open, toggle) => h("div", { class: "row disclosure", ...buttonBox(open, toggle) }, label(title), h("span", { class: "value" }, valueText), chev());
+
 	/** 一行按钮 */
 	const actionRow = (...buttons) => h("div", { class: "row actions" }, ...buttons);
 
@@ -232,10 +259,7 @@ export function client(boot) {
 			type: "text",
 			value: val(name),
 			placeholder,
-			autocomplete: "off",
-			autocapitalize: "off",
-			autocorrect: "off",
-			spellcheck: "false",
+			...PLAIN_INPUT,
 			inputmode: numeric ? "numeric" : null,
 			enterkeyhint: "done",
 			oninput: () => {
@@ -259,10 +283,7 @@ export function client(boot) {
 			class: "secret",
 			value: Object.hasOwn(draft, name) ? draft[name] : "",
 			placeholder: hint,
-			autocomplete: "off",
-			autocapitalize: "off",
-			autocorrect: "off",
-			spellcheck: "false",
+			...PLAIN_INPUT,
 			enterkeyhint: "done",
 			oninput: () => edit(name, input.value),
 		});
@@ -319,7 +340,7 @@ export function client(boot) {
 
 	/** 整行宽的多行输入框 */
 	const areaRow = ({ title, hint, value, placeholder, readonly, rows, oninput }) =>
-		h("div", { class: "row block" }, title ? h("p", { class: "sublabel" }, title) : null, h("textarea", { value, placeholder, rows, readonly: readonly ? true : null, spellcheck: "false", autocapitalize: "off", autocorrect: "off", "aria-label": title || null, oninput }), hint ? h("p", { class: "hint" }, hint) : null);
+		h("div", { class: "row block" }, title ? h("p", { class: "sublabel" }, title) : null, h("textarea", { value, placeholder, rows, readonly: readonly ? true : null, ...PLAIN_INPUT, "aria-label": title || null, oninput }), hint ? h("p", { class: "hint" }, hint) : null);
 
 	/** 测试结果：第一行是状态，下面是内容 */
 	const resultRow = ({ ok, meta, body, image }) =>
@@ -355,18 +376,24 @@ export function client(boot) {
 	/** 一类请求在界面上用的图标 */
 	const FEATURE_ICON = { chat: "message", compose: "pen", vision: "eye", account: "user" };
 
-	/** 测试结果（概览和模型页共用） */
+	/** 测试结果（概览和模型页共用；若服务端返回了底层真实模型快照 ID 一并标出） */
 	const testResultRow = result => {
-		const meta = [result.ok ? "成功" : "失败", result.ms === undefined ? "" : seconds(result.ms), result.sources ? result.sources + " 条来源" : "", result.label ? result.label + SEP + result.model : ""].filter(Boolean).join(SEP);
+		const tag = result.label ? result.label + SEP + result.model + (result.servedModel && result.servedModel !== result.model ? " → " + result.servedModel : "") : "";
+		const meta = [result.ok ? "成功" : "失败", result.ms === undefined ? "" : seconds(result.ms), result.sources ? result.sources + " 条来源" : "", tag].filter(Boolean).join(SEP);
 		return resultRow({ ok: result.ok, meta, body: result.ok ? result.reply || "（模型没有返回内容）" : result.error });
 	};
+
+	const codexWho = (cx, hint) => (cx?.connected ? [cx.plan, cx.email || (cx.source === "key" ? "参数令牌" : "已登录"), hint && cx.accountHint].filter(Boolean).join(SEP) : "未登录");
 
 	const heroCard = () => {
 		const { config, status } = view;
 		const item = savedProvider();
 		const key = view.secrets[keyName(item)];
 		const blank = item.relay ? "未填写（中转可以不填）" : item.custom ? "未填写（可以不填）" : "未填写";
-		const rows = item.missing ? [] : [staticRow("密钥", key ? "已填写" + (key.hint ? " " + key.hint : "") : blank, key || keyOptional(item) ? "" : "bad")];
+		const cx = view.codex;
+		const rows = item.missing
+			? []
+			: [item.oauth ? staticRow("订阅账号", codexWho(cx), cx?.connected ? "good" : "bad") : staticRow("密钥", key ? "已填写" + (key.hint ? " " + key.hint : "") : blank, key || keyOptional(item) ? "" : "bad")];
 		if (status.balanceSupported) rows.push(row(label("余额"), h("span", { class: "value" }, ui.balanceBusy ? "查询中……" : status.balance || "查不到"), linkButton("刷新", refreshBalance)));
 		rows.push(staticRow("设置页账号名", status.accountName));
 		rows.push(staticRow("绘图", config.image ? (config.image.ok ? config.image.label + SEP + config.image.model : config.image.error) : "未启用", config.image && !config.image.ok ? "bad" : ""));
@@ -408,7 +435,7 @@ export function client(boot) {
 	const logRow = entry => {
 		const tone = entry.pass ? "muted" : entry.ok ? "good" : "bad";
 		const name = featureName(entry.feature) + (entry.kind === "image" ? SEP + "绘图" : "");
-		const detail = entry.pass ? [entry.when, "原样交给千问"] : [entry.when, entry.seconds, entry.chars ? entry.chars + " 字" : "", entry.model];
+		const detail = entry.pass ? [entry.when, "原样交给千问"] : [entry.when, entry.seconds, entry.photos ? "含 " + entry.photos + " 张图" : "", entry.chars ? entry.chars + " 字" : "", entry.model];
 		return h(
 			"div",
 			{ class: "row log" },
@@ -532,24 +559,7 @@ export function client(boot) {
 			thinking.slot,
 			secretRow("密钥", item),
 			clearKeyRow(item, "model"),
-			h(
-				"div",
-				{
-					class: "row disclosure",
-					role: "button",
-					tabindex: "0",
-					"aria-expanded": open ? "true" : "false",
-					onclick: toggleAdvanced,
-					onkeydown: event => {
-						if (event.key !== "Enter" && event.key !== " ") return;
-						event.preventDefault();
-						toggleAdvanced();
-					},
-				},
-				label("高级选项"),
-				h("span", { class: "value" }, changed ? "已设置 " + changed + " 项" : "默认"),
-				h("span", { class: "chev" }, icon("chevron", 18)),
-			),
+			disclosureRow("高级选项", changed ? "已设置 " + changed + " 项" : "默认", open, toggleAdvanced),
 		];
 		if (open) {
 			rows.push(
@@ -587,6 +597,55 @@ export function client(boot) {
 		return group("对话模型", rows, info.note + (open ? "\n「长度字段」只在设置了回答长度上限时才会用到。" : ""), MODEL_HINT);
 	};
 
+	const codexRows = rows => {
+		const cx = view.codex || {};
+		const p = cx.pending;
+		const busy = Boolean(ui.codexBusy);
+		const manual = Boolean(ui.open.codexManual || p?.kind === "pkce");
+		const act = (k, fn, ok) => () => runCodex(k, fn, ok);
+		const setCx = res => view && ((view.codex = res.codex), renderOne("model"));
+		rows.push(
+			staticRow("订阅状态", codexWho(cx, true), cx.connected ? "good" : "bad"),
+			actionRow(
+				button({
+					text: p?.kind === "device" ? "换新码" : cx.connected ? "重新登录" : "设备码登录",
+					primary: !cx.connected && p?.kind !== "device",
+					busy: ui.codexBusy === "device",
+					disabled: busy,
+					onclick: act("device", () => api("codex-device", { values: draft }), res => (setCx(res), scheduleCodexPoll())),
+				}),
+				cx.connected && cx.source === "oauth"
+					? button({
+							text: "退出登录",
+							danger: true,
+							busy: ui.codexBusy === "logout",
+							disabled: busy,
+							onclick: async () => (await ask("退出登录", "清除订阅登录？", { confirm: "退出", danger: true })) && runCodex("logout", () => api("codex-logout"), res => applyAuthView(res, "已退出")),
+						})
+					: null,
+			),
+		);
+		if (p?.kind === "device") {
+			rows.push(
+				h("div", { class: "row block" }, h("p", { class: "sublabel" }, "授权码"), h("div", { class: "code-box" }, h("span", { class: "code-text" }, p.userCode), linkButton("复制", () => copyText(p.userCode))), h("p", { class: "hint" }, "填入此码确认")),
+				actionRow(extButton("打开授权页", p.verifyUrl), button({ text: "完成绑定", busy: ui.codexBusy === "poll", disabled: busy, onclick: () => checkDeviceLogin(true) })),
+			);
+		}
+		rows.push(disclosureRow("手动授权", p?.kind === "pkce" ? "待粘贴" : "可选", manual, () => ((ui.open.codexManual = !manual), renderOne("model"))));
+		if (manual) {
+			rows.push(
+				actionRow(
+					button({ text: "生成授权链接", busy: ui.codexBusy === "pkce", disabled: busy, onclick: act("pkce", () => api("codex-pkce"), res => ((ui.open.codexManual = true), setCx(res), toast("已生成链接"))) }),
+					p?.kind === "pkce" && p.authorizeUrl ? extButton("前往登录", p.authorizeUrl) : null,
+				),
+				areaRow({ title: "回调链接 / Token", hint: "粘贴回调链接、令牌或 auth.json", value: ui.codexInput, placeholder: "http://localhost:1455/...", rows: 2, oninput: e => (ui.codexInput = e.target.value) }),
+				actionRow(button({ text: "验证并绑定", primary: true, busy: ui.codexBusy === "import", disabled: busy, onclick: act("import", () => api("codex-import", { values: draft, input: ui.codexInput }), res => ((ui.codexInput = ""), (ui.open.codexManual = false), applyAuthView(res, "已绑定"))) })),
+			);
+		}
+		if (ui.codexError) rows.push(resultRow({ ok: false, meta: "失败", body: ui.codexError }));
+		return group("对话模型", rows, "Plus / Pro / Team 订阅", MODEL_HINT);
+	};
+
 	const modelCard = () => {
 		const item = provider();
 		if (item.custom) return customCard(item);
@@ -614,8 +673,8 @@ export function client(boot) {
 		}
 		const chatModel = () => val(modelName(item)) || item.model || "";
 		const thinking = thinkingSlotRow("chat", "ThinkingLevel", chatModel);
-		rows.push(textRow({ title: "模型", name: modelName(item), placeholder: item.model || "必填", after: linkButton("选择", () => pickModel("chat")), onedit: thinking.refresh }));
-		rows.push(thinking.slot);
+		rows.push(textRow({ title: "模型", name: modelName(item), placeholder: item.model || "必填", after: linkButton("选择", () => pickModel("chat")), onedit: thinking.refresh }), thinking.slot);
+		if (item.oauth) return codexRows(rows);
 		rows.push(secretRow("密钥", item), clearKeyRow(item, "model"));
 		const thinkingNote = resolveThinkingSpec("chat", chatModel()).note;
 		const baseNote = item.relay ? "自己搭的中转不需要密钥时，密钥可以留空。\n地址写到 /v1 为止，只写域名会自动补上 /v1。" : "密钥在服务商的开发者平台创建。\n网页版订阅的登录用不了。";
@@ -672,6 +731,7 @@ export function client(boot) {
 		const format = chatFormat();
 		const model = val(modelName(item)) || item.model || "";
 		if (item.id === "deepseek") return { hint: "只有 deepseek-flash 支持", exclusive: true };
+		if (format === "codex") return { hint: "ChatGPT 订阅联网搜索", exclusive: false };
 		if (format === "gemini") return { hint: "使用 Gemini 原生 Google 搜索", exclusive: true };
 		if (format === "responses") return { hint: item.id === "grok" ? "使用 Grok 原生 web_search" : "使用 Responses 原生 web_search", exclusive: false };
 		if (format === "anthropic") {
@@ -733,21 +793,10 @@ export function client(boot) {
 		};
 		const head = h(
 			"div",
-			{
-				class: "card-head click",
-				role: "button",
-				tabindex: "0",
-				"aria-expanded": open ? "true" : "false",
-				onclick: toggleOpen,
-				onkeydown: event => {
-					if (event.key !== "Enter" && event.key !== " ") return;
-					event.preventDefault();
-					toggleOpen();
-				},
-			},
+			{ class: "card-head click", ...buttonBox(open, toggleOpen) },
 			grow(h("h2", {}, def.title), h("p", { class: "hint" }, mode === "custom" ? "自定义" + SEP + Array.from(val(name) || builtin).length + " 字" : "使用内置")),
 			badge(mode === "custom" ? "自定义" : "内置", mode === "custom" ? "accent" : ""),
-			h("span", { class: "chev" }, icon("chevron", 18)),
+			chev(),
 		);
 		const body = open
 			? [
@@ -814,6 +863,7 @@ export function client(boot) {
 			textRow({ title: "回答长度上限", name: "MaxTokens", placeholder: "不限制", numeric: true }),
 			textRow({ title: "请求策略", name: "Policy", placeholder: "自动" }),
 			textRow({ title: "账号名", name: "AccountText", placeholder: "{model} · {balance}" }),
+			row(label("回答显示模型"), grow(), switchControl(val("ShowModel") === "1", "回答显示模型", next => (edit("ShowModel", next ? "1" : "0"), renderOne("general")))),
 			selectRow({ title: "日志等级", name: "LogLevel", options: levels, fallback: "WARN", after: () => {} }),
 		];
 		return group(
@@ -988,7 +1038,27 @@ export function client(boot) {
 		app.replaceChildren(h("main", { class: "notice" }, logo(), h("h1", {}, title), h("p", {}, message)));
 	}
 
+	const stopCodexPoll = () => (clearTimeout(codexTimer), (codexTimer = 0));
+	const scheduleCodexPoll = () => {
+		stopCodexPoll();
+		const p = view?.codex?.pending;
+		if (p?.kind === "device") codexTimer = setTimeout(() => !ui.codexBusy && checkDeviceLogin(false), Math.max(4, Number(p.interval) || 5) * 1000);
+	};
+	const copyText = t => (typeof navigator < "u" && navigator.clipboard?.writeText ? navigator.clipboard.writeText(t).then(() => toast("已复制")) : toast("请复制"));
+	async function runCodex(kind, req, onDone) {
+		stopCodexPoll();
+		if (kind) ((ui.codexBusy = kind), (ui.codexError = ""), renderOne("model"));
+		const res = await req();
+		if (kind) ui.codexBusy = "";
+		if (!res.ok) return ((ui.codexError = res.error || "失败"), renderOne("model"), kind && toast(ui.codexError, "bad"));
+		onDone(res);
+	}
+	const applyAuthView = (res, msg) => view && ((view.codex = res.codex), applyRuntime(res), renderPage(), toast(msg), refreshBalance());
+	const checkDeviceLogin = manual =>
+		runCodex(manual ? "poll" : "", () => api("codex-poll", { values: draft }), res => (res.completed ? applyAuthView(res, "已登录") : (manual && toast("请先确认授权"), renderOne("model"), scheduleCodexPoll())));
+
 	function expire() {
+		stopCodexPoll();
 		view = null;
 		closeSheet();
 		syncBar();
@@ -1130,10 +1200,7 @@ export function client(boot) {
 			type: "search",
 			class: "search",
 			placeholder: "搜索",
-			autocomplete: "off",
-			autocapitalize: "off",
-			autocorrect: "off",
-			spellcheck: "false",
+			...PLAIN_INPUT,
 			oninput: () => {
 				sheet.query = search.value;
 				fill();
@@ -1215,7 +1282,7 @@ export function client(boot) {
 								"button",
 								{ type: "button", class: "row tpl", onclick: () => addCustom(item) },
 								grow(h("p", { class: "l1" }, item.name), h("p", { class: "l2" }, [item.name === formatInfo(item.format).label ? "" : formatInfo(item.format).label, item.note || item.url.replace(/^https?:\/\//, "")].filter(Boolean).join(SEP))),
-								h("span", { class: "chev" }, icon("chevron", 16)),
+								chev(16),
 							),
 						),
 				),
@@ -1265,6 +1332,7 @@ export function client(boot) {
 		view = result;
 		renderAll();
 		syncBar();
+		scheduleCodexPoll();
 		refreshBalance();
 	})();
 }

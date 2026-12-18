@@ -50,7 +50,7 @@ test("resolveConfig：自定义服务商没配好或已经删掉，给出原因�
 	assert.match(resolveConfig({ Provider: `custom:${ID}`, ...draft({ URL: "" }) }).error, /我的中转 的地址没填/);
 	assert.match(resolveConfig({ Provider: `custom:${ID}`, ...draft({ Model: "" }) }).error, /我的中转 的模型名称没填/);
 	assert.match(resolveConfig({ Provider: "custom:zzzzzz", ...draft() }).error, /找不到这个自定义服务商/, "编号清单里没有这个编号");
-	assert.equal(resolveConfig({ Provider: "custom:" }).error, `Provider 填得不对（custom:）。可以填：grok、claude、openai、gemini、deepseek、relay`, "编号不合规矩，当作填错了");
+	assert.equal(resolveConfig({ Provider: "custom:" }).error, `Provider 填得不对（custom:）。可以填：grok、claude、openai、codex、gemini、deepseek、relay`, "编号不合规矩，当作填错了");
 });
 
 test("resolveConfig：内置服务商的配置里多了 thirdParty（只有中转是 true），没有自定义服务商才有的 userAgent、headers、apiVersion；body 只有预设带参数的才有", () => {
