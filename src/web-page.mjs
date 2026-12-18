@@ -1,4 +1,5 @@
 import { APP } from "./platform.mjs";
+import { renderTemplate } from "./action-settings.mjs";
 import { client } from "./web-client.mjs";
 import { glass } from "./web-glass.mjs";
 import { FAVICON_DARK, FAVICON_LIGHT } from "./web-icon.mjs";
@@ -91,7 +92,7 @@ export function renderPanelPage({ token, nonce }) {
 	return shell({
 		nonce,
 		body: '<div id="app"></div>\n<div id="layer"></div>',
-		script: `<script nonce="${nonce}">(${glass.toString()})();</script>\n<script nonce="${nonce}">(${client.toString()})(${JSON.stringify({ token, app: APP })});</script>`,
+		script: `<script nonce="${nonce}">(${glass.toString()})();</script>\n<script nonce="${nonce}">(${client.toString()})(${JSON.stringify({ token, app: APP })},${renderTemplate.toString()});</script>`,
 	});
 }
 

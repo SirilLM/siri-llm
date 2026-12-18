@@ -11,7 +11,7 @@ import { renderLoon, renderModule, renderQuanX, renderShadowrocket, renderStash 
  * 并且彼此对得上：拦截地址、主机名、超时、参数、脚本文件名。
  */
 const BASE = "https://raw.example.com/me/repo/main/dist";
-const ICON = "https://raw.githubusercontent.com/SirilLM/siri-llm/main/icons/siri-llm.png";
+const ICON = "https://raw.example.com/me/repo/main/icons/siri-llm.png";
 const options = { version: "1.2.3", date: "2026-11-05 03:12:00", scriptBase: BASE };
 const files = { Surge: renderModule(options), Loon: renderLoon(options), "Quantumult X": renderQuanX(options), Stash: renderStash(options), Shadowrocket: renderShadowrocket(options) };
 const HOSTS = [SIRI_HOST, OAUTH_HOST, IMAGE_HOST];
@@ -92,7 +92,7 @@ test("Loon [Argument]：每个参数一行、顺序和参数表一致；输入�
 	}
 	assert.deepEqual(
 		declared.filter(item => item.select).map(item => item.name),
-		["Provider", "RelayFormat", "WebSearch", "ImageProtocol", "ImageWait", "EnableChat", "EnableCompose", "EnableVision", "EnableAccount", "LogLevel"],
+		["Provider", "RelayFormat", "WebSearch", "XSearch", "ReadURL", "SiriActions", "ImageProtocol", "ImageWait", "EnableChat", "EnableCompose", "EnableVision", "EnableAccount", "LogLevel"],
 	);
 	assert.ok(!/(?:^|\n)\w+ = (?:switch|number)/.test(files.Loon), "开关用 1 / 0 的下拉，值保持文字，和 Surge 一致");
 });
@@ -108,7 +108,7 @@ test("Loon [Script]：旧语法 http-request <正则> script-path=…，参数�
 		const hook = surgeHook(name);
 		assert.equal(match[1], PATTERNS[name]);
 		assert.doesNotThrow(() => new RegExp(match[1]));
-		assert.equal(match[2], `${BASE}/SiriLLM.${name}.js`);
+		assert.equal(match[2], `${BASE}/SiriLLM.${name}.js?v=1.2.3`);
 		assert.equal(Boolean(match[3]), hook.body, `${name} 读请求体`);
 		assert.equal(Boolean(match[4]), hook.binary, `${name} 二进制`);
 		assert.equal(Number(match[5]), hook.timeout, `${name} 超时`);
@@ -130,7 +130,7 @@ test("Quantumult X：远程重写文件，只有规则和 hostname 行，没有�
 		const name = HOOKS[index];
 		assert.equal(match[1], PATTERNS[name]);
 		assert.equal(match[2], surgeHook(name).body ? "script-analyze-echo-response" : "script-echo-response", `${name}`);
-		assert.equal(match[3], `${BASE}/SiriLLM.${name}.js`);
+		assert.equal(match[3], `${BASE}/SiriLLM.${name}.js?v=1.2.3`);
 	}
 	assert.deepEqual(all.filter(line => line.startsWith("hostname = ")), [`hostname = ${HOSTS.join(", ")}`]);
 });
@@ -196,7 +196,7 @@ test("Stash http：mitm 主机和 Surge 一致；script 每项的键和顺序同
 test("Stash：script-providers 里有每个脚本和磁贴用到的名字，地址是脚本文件；磁贴的写法对照官方文档，点一下打开设置面板", () => {
 	const all = lines(files.Stash);
 	const providers = block(files.Stash, "script-providers");
-	const expected = [...HOOKS, "panel"].flatMap(name => [`  SiriLLM.${name}:`, `    url: ${BASE}/SiriLLM.${name}.js`, "    interval: 86400"]);
+	const expected = [...HOOKS, "panel"].flatMap(name => [`  SiriLLM.${name}:`, `    url: ${BASE}/SiriLLM.${name}.js?v=1.2.3`, "    interval: 86400"]);
 	assert.deepEqual(providers, expected);
 	const declared = new Set(providers.filter(line => /^ {2}\S/.test(line)).map(line => line.trim().slice(0, -1)));
 	for (const item of stashScripts()) assert.ok(declared.has(item.name), `${item.name} 要在 script-providers 里`);
@@ -240,7 +240,7 @@ test("Shadowrocket：元信息紧凑写法（#!key=value），没有 [Panel]、#
 		const match = new RegExp(`^SiriLLM\\.${name} = type=http-request,pattern=(\\S+),script-path=(\\S+?)(,requires-body=true,max-size=(\\d+))?(,binary-body-mode=1)?,timeout=(\\d+),engine=webview$`).exec(line);
 		assert.ok(match, `格式不对：${line}`);
 		assert.equal(match[1], PATTERNS[name]);
-		assert.equal(match[2], `${BASE}/SiriLLM.${name}.js`);
+		assert.equal(match[2], `${BASE}/SiriLLM.${name}.js?v=1.2.3`);
 		assert.equal(Boolean(match[3]), hook.body, `${name} 读请求体`);
 		assert.equal(Boolean(match[5]), hook.binary, `${name} 二进制`);
 		assert.equal(Number(match[6]), hook.timeout, `${name} 超时`);
@@ -267,7 +267,7 @@ test("五个文件里的主机名一样、拦截地址都是 constants 里的那
 });
 
 test("脚本路径：不给网址前缀就是文件名；前缀末尾有斜杠也不会出现双斜杠", () => {
-	const local = { loon: renderLoon({ date: "d" }), quanx: renderQuanX({}), stash: renderStash({ version: "1", date: "d" }), shadowrocket: renderShadowrocket({ version: "1", date: "d" }) };
+	const local = { loon: renderLoon({ version: "1", date: "d" }), quanx: renderQuanX({ version: "1" }), stash: renderStash({ version: "1", date: "d" }), shadowrocket: renderShadowrocket({ version: "1", date: "d" }) };
 	for (const name of HOOKS) {
 		assert.ok(local.loon.includes(`script-path=SiriLLM.${name}.js,`), `Loon ${name}`);
 		assert.ok(local.quanx.includes(` SiriLLM.${name}.js\n`), `QX ${name}`);
@@ -275,13 +275,13 @@ test("脚本路径：不给网址前缀就是文件名；前缀末尾有斜杠�
 		assert.ok(local.shadowrocket.includes(`script-path=SiriLLM.${name}.js,`), `Shadowrocket ${name}`);
 	}
 	const slash = {
-		loon: renderLoon({ date: "d", scriptBase: `${BASE}/` }),
-		quanx: renderQuanX({ scriptBase: `${BASE}/` }),
+		loon: renderLoon({ version: "1", date: "d", scriptBase: `${BASE}/` }),
+		quanx: renderQuanX({ version: "1", scriptBase: `${BASE}/` }),
 		stash: renderStash({ version: "1", date: "d", scriptBase: `${BASE}/` }),
 		shadowrocket: renderShadowrocket({ version: "1", date: "d", scriptBase: `${BASE}/` }),
 	};
 	for (const [app, text] of Object.entries(slash)) {
-		assert.ok(text.includes(`${BASE}/SiriLLM.request.js`), app);
+		assert.ok(text.includes(`${BASE}/SiriLLM.request.js?v=1`), app);
 		assert.ok(!/[^:]\/\/SiriLLM/.test(text) && !text.includes("dist//"), `${app} 不能有双斜杠`);
 	}
 });
@@ -290,7 +290,7 @@ test("图标：脚本前缀以 /dist 结尾才写仓库的图标地址，其余�
 	const expected = { Surge: `#!icon = ${ICON}`, Loon: `#!icon=${ICON}`, Stash: `icon: '${ICON}'`, Shadowrocket: `#!icon=${ICON}` };
 	const render = scriptBase => ({
 		Surge: renderModule({ version: "1", date: "d", scriptBase }),
-		Loon: renderLoon({ date: "d", scriptBase }),
+		Loon: renderLoon({ version: "1", date: "d", scriptBase }),
 		Stash: renderStash({ version: "1", date: "d", scriptBase }),
 		Shadowrocket: renderShadowrocket({ version: "1", date: "d", scriptBase }),
 	});

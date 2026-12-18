@@ -139,6 +139,6 @@ test("script-path：默认相对路径；给了网址前缀就拼成完整网址
 	for (const name of ["request", "account", "image", "web", "panel"]) assert.ok(find(`SiriLLM.${name} = `).includes(`script-path=SiriLLM.${name}.js,`), name);
 	const online = renderModule({ version: "1", date: "d", scriptBase: "https://raw.example.com/me/repo/main/dist/" }).split("\n");
 	for (const name of ["request", "account", "image", "web", "panel"]) {
-		assert.ok(online.find(l => l.startsWith(`SiriLLM.${name} = `)).includes(`script-path=https://raw.example.com/me/repo/main/dist/SiriLLM.${name}.js,`), name);
+		assert.ok(online.find(l => l.startsWith(`SiriLLM.${name} = `)).includes(`script-path=https://raw.example.com/me/repo/main/dist/SiriLLM.${name}.js?v=1,`), name);
 	}
 });

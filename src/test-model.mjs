@@ -8,15 +8,15 @@ export const PING = "只回复：pong";
  * 面板脚本（点刷新按钮）和设置面板的「测试」按钮都用它，走的就是 Siri 提问时同一条路。
  * @param {object} cfg resolveConfig 的成功结果
  * @param {{text?:string,timeout?:number}} [options] text 是要问的话（默认 PING）；timeout 是最多等多少秒（默认用配置里的）
- * @returns {Promise<{provider:string,model:string,ok:boolean,ms:number,reply?:string,error?:string}>} 测试结果；成功时有模型的回答，失败时有原因
+ * @returns {Promise<{provider:string,model:string,ok:boolean,ms:number,reply?:string,searched?:boolean,sources?:object[],error?:string}>} 测试结果；成功时有模型的回答，失败时有原因
  */
 export async function testModel(cfg, { text = PING, timeout = cfg.timeout } = {}) {
 	const started = Date.now();
 	const base = { provider: cfg.provider, model: cfg.model };
 	try {
 		const reply = await callModel(cfg, [{ role: "user", parts: [{ type: "text", text }] }], { timeout, serverTools: cfg.serverTools });
-		const sources = reply.annotations?.length ?? 0;
-		return { ...base, ok: true, ms: Date.now() - started, reply: reply.text.trim(), ...(sources > 0 && { sources }) };
+		const sources = reply.annotations?.map(({ url_citation: { title, url } }) => ({ title, url }));
+		return { ...base, ok: true, ms: Date.now() - started, reply: reply.text.trim(), ...(cfg.serverTools && { searched: Boolean(reply.searched || sources?.length) }), ...(sources && { sources }) };
 	} catch (error) {
 		return { ...base, ok: false, ms: Date.now() - started, error: error?.message ?? String(error) };
 	}

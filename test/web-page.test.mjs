@@ -1,3 +1,4 @@
+import { renderTemplate } from "../src/action-settings.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
@@ -33,7 +34,7 @@ test("pageHeaders：只放行带本次随机数的样式（和脚本），不允
 	assert.ok(!withScript.includes("unsafe-inline") && !withScript.includes("unsafe-eval") && !withScript.includes("*"));
 });
 
-test("renderPanelPage：一个空的容器 + 一段脚本；脚本就是网页端程序本身，拿到的只有令牌", () => {
+test("renderPanelPage：一个空的容器 + 一段脚本；脚本包含网页端程序和模板渲染函数", () => {
 	const html = renderPanelPage({ token: TOKEN, nonce: NONCE });
 	assert.ok(html.startsWith("<!doctype html>"));
 	assert.ok(html.includes('<html lang="zh-CN">'));
@@ -56,7 +57,7 @@ test("renderPanelPage：一个空的容器 + 一段脚本；脚本就是网页�
 		new vm.Script(script[2]);
 	}
 	assert.equal(scripts[0][2], `(${glass.toString()})();`, "第一段：玻璃折射，不带任何参数");
-	assert.equal(scripts[1][2], `(${client.toString()})(${JSON.stringify({ token: TOKEN, app: "Surge" })});`, "第二段：网页端程序，拿到的只有令牌和代理工具的名字");
+	assert.equal(scripts[1][2], `(${client.toString()})(${JSON.stringify({ token: TOKEN, app: "Surge" })},${renderTemplate.toString()});`, "第二段：网页端程序和本地模板预览");
 	assert.ok(!scripts[0][2].replace(glass.toString(), "").includes(NONCE) && !scripts[1][2].replace(client.toString(), "").includes(NONCE), "随机数只在标签属性里");
 	assert.ok(html.indexOf(scripts[0][2]) < html.indexOf(scripts[1][2]), "玻璃折射先运行，网页端程序画出卡片时它已经在监听了");
 });
@@ -111,7 +112,7 @@ test("网页端程序：调用的接口都存在，而且后端的每个接口�
 });
 
 test("网页端程序：自给自足、体积合理、没有 emoji", () => {
-	assert.ok(source.startsWith("function client(boot)"));
+	assert.ok(source.startsWith("function client(boot, renderTemplate)"));
 	assert.ok(source.length < 60_000, `太大了：${source.length}`);
 	assert.ok(!new RegExp(`\\p{Extended_Pictographic}|${String.fromCharCode(0xfe0f)}`, "u").test(source));
 	// 在一个什么都没有的环境里运行：只要引用了模块里的变量，就会在这里报 ReferenceError

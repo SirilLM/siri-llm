@@ -234,11 +234,20 @@ export function resolveConfig(args) {
 	const mergedBody = customId ? { ...thinkingBody, ...resolved.body } : { ...resolved.body, ...thinkingBody };
 	const base = Object.keys(mergedBody).length > 0 ? { ...resolved, body: mergedBody } : resolved;
 
-	const search = text("WebSearch") === "1" ? resolveServerTools(base) : null;
+	const webSearch = text("WebSearch") === "1";
+	let searchConfig;
+	if (webSearch && base.format === "openai" && base.provider !== "deepseek") {
+		// 只在联网或识屏时将兼容中转切到 Responses。
+		const { reasoning_effort, ...body } = base.body ?? {};
+		if (reasoning_effort && !body.reasoning) body.reasoning = { effort: reasoning_effort };
+		searchConfig = { format: "responses", baseURL: base.baseURL.replace(/\/chat\/completions\/?$/, ""), body };
+	}
+	const search = webSearch && resolveServerTools(searchConfig ?? base, { x: text("XSearch") === "1", readURL: text("ReadURL") !== "0" });
 	const image = resolveImageConfig(args);
 	const maxTokens = Number.parseInt(text("MaxTokens"), 10);
 	return {
 		...base,
+		...(searchConfig && { searchConfig }),
 		...(search && { serverTools: search.tools, ...(search.exclusive && { toolsExclusive: true }) }),
 		maxTokens: maxTokens > 0 ? maxTokens : undefined,
 		timeout: Math.min(TIMEOUT.max, Math.max(TIMEOUT.min, Number.parseInt(text("Timeout"), 10) || TIMEOUT.default)),

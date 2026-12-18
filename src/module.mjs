@@ -4,7 +4,6 @@ import { ENTRY_PATH, IMAGE_HOST, OAUTH_HOST, PATTERNS, SIRI_HOST } from "./const
 const NAME = "Siri 大模型";
 const AUTHOR = "baby";
 const HOMEPAGE = "https://github.com/SirilLM/siri-llm";
-const ICON = "https://raw.githubusercontent.com/SirilLM/siri-llm/main/icons/siri-llm.png";
 const HOSTS = [SIRI_HOST, OAUTH_HOST, IMAGE_HOST];
 /** iOS 设置里「千问 > 反馈与申诉」打开的地址，会直接跳到设置面板（Stash 磁贴点一下就到） */
 const ENTRY_URL = `https://${OAUTH_HOST}${ENTRY_PATH}`;
@@ -22,13 +21,13 @@ const WHAT = "把 Siri 的通用问答和画图改成用你自己的大模型，
 const MODELS = "支持 Grok / Claude / ChatGPT / Gemini / DeepSeek 和 OpenAI 兼容中转，设置面板里还能添加自己的服务商。";
 
 /** 脚本的地址：给了前缀就是网址，没给就是文件名（和模块放在同一个目录里用） */
-const scriptUrl = scriptBase => name => {
+const scriptUrl = (scriptBase, version) => name => {
 	const file = `SiriLLM.${name}.js`;
-	return scriptBase ? `${scriptBase.replace(/\/+$/, "")}/${file}` : file;
+	return scriptBase ? `${scriptBase.replace(/\/+$/, "")}/${file}?v=${encodeURIComponent(version)}` : file;
 };
 
-/** 图标地址：脚本前缀以 /dist 结尾才写，固定是仓库里的 icons/siri-llm.png；前缀不是这个形状（或没给）就没有图标 */
-const iconUrl = scriptBase => (/\/dist\/*$/.test(scriptBase) ? ICON : "");
+/** 图标地址：脚本前缀末尾的 /dist 换成 /icons/siri-llm.png；前缀不是这个形状（或没给）就没有图标 */
+const iconUrl = scriptBase => (/\/dist\/*$/.test(scriptBase) ? scriptBase.replace(/\/dist\/*$/, "/icons/siri-llm.png") : "");
 
 /**
  * 生成 Surge 模块（.sgmodule）的文本。
@@ -37,7 +36,7 @@ const iconUrl = scriptBase => (/\/dist\/*$/.test(scriptBase) ? ICON : "");
  * @returns {string} 模块文件内容
  */
 export function renderModule({ version, date, scriptBase = "" }) {
-	const at = scriptUrl(scriptBase);
+	const at = scriptUrl(scriptBase, version);
 	const icon = iconUrl(scriptBase);
 	const argument = ARGUMENTS.map(({ name }) => `${name}="{{{${name}}}}"`).join("&");
 	const defaults = ARGUMENTS.map(({ name, value }) => `${name}:"${value}"`).join(",");
@@ -85,11 +84,11 @@ function loonArgument({ name, value, options, desc }) {
 
 /**
  * 生成 Loon 插件（.lpx）的文本。没有面板：Loon 没有能显示脚本内容的面板。
- * @param {{date:string,scriptBase?:string}} options date 是 YYYY-MM-DD HH:mm:ss；scriptBase 同 renderModule
+ * @param {{version:string,date:string,scriptBase?:string}} options date 是 YYYY-MM-DD HH:mm:ss；scriptBase 同 renderModule
  * @returns {string} 插件文件内容
  */
-export function renderLoon({ date, scriptBase = "" }) {
-	const at = scriptUrl(scriptBase);
+export function renderLoon({ version, date, scriptBase = "" }) {
+	const at = scriptUrl(scriptBase, version);
 	const icon = iconUrl(scriptBase);
 	const names = ARGUMENTS.map(({ name }) => name);
 	const scripts = HOOKS.map(({ name, pattern, body, binary, timeout, logOnly, tag }) => {
@@ -122,11 +121,11 @@ export function renderLoon({ date, scriptBase = "" }) {
 /**
  * 生成 Quantumult X 重写（.quanx.conf）的文本，给「远程重写」引用：只有规则和 hostname 行，不能带 [rewrite_local] / [mitm] 段头。没有参数、没有面板：设置都在网页设置面板里改。
  * 需要请求体的用 script-analyze-echo-response（它会等请求体），其余用 script-echo-response。
- * @param {{scriptBase?:string}} options scriptBase 同 renderModule
+ * @param {{version:string,scriptBase?:string}} options scriptBase 同 renderModule
  * @returns {string} 重写文件内容
  */
-export function renderQuanX({ scriptBase = "" }) {
-	const at = scriptUrl(scriptBase);
+export function renderQuanX({ version, scriptBase = "" }) {
+	const at = scriptUrl(scriptBase, version);
 	return [...HOOKS.map(({ name, pattern, wait }) => `${pattern} url ${wait ? "script-analyze-echo-response" : "script-echo-response"} ${at(name)}`), "", `hostname = ${HOSTS.join(", ")}`, ""].join("\n");
 }
 
@@ -165,7 +164,7 @@ const stashJson = names => yamlText(`{${names.map(name => `"${name}":\${args.${n
  * @returns {string} 覆写文件内容
  */
 export function renderStash({ version, date, scriptBase = "" }) {
-	const at = scriptUrl(scriptBase);
+	const at = scriptUrl(scriptBase, version);
 	const icon = iconUrl(scriptBase);
 	const names = ARGUMENTS.map(({ name }) => name);
 	const scripts = HOOKS.flatMap(({ name, pattern, body, binary, timeout, logOnly }) => [
@@ -221,7 +220,7 @@ export function renderStash({ version, date, scriptBase = "" }) {
  * @returns {string} 模块文件内容
  */
 export function renderShadowrocket({ version, date, scriptBase = "" }) {
-	const at = scriptUrl(scriptBase);
+	const at = scriptUrl(scriptBase, version);
 	const icon = iconUrl(scriptBase);
 	const scripts = HOOKS.map(({ name, pattern, body, binary, timeout }) => {
 		const options = ["type=http-request", `pattern=${pattern}`, `script-path=${at(name)}`, ...(body ? ["requires-body=true", `max-size=${body}`] : []), ...(binary ? ["binary-body-mode=1"] : []), `timeout=${timeout}`, "engine=webview"];
