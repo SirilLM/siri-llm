@@ -59,11 +59,17 @@ Scripts use the WebView engine, requiring Shadowrocket 2.2.78 or later.
 
 Surge and Stash scripts update once a day by default. To use a new version immediately, update manually in the app.
 
+### Nextin HTTPS Rewrite (experimental)
+
+https://raw.githubusercontent.com/SirilLM/siri-llm/main/Siri.LLM.nextin.sgmodule
+
+Includes the settings panel and Q&A scripts only. Follow the [Nextin setup checks](docs/USAGE.en.md#nextin) before entering an API key.
+
 See [Usage](docs/USAGE.en.md) for parameters, image generation, custom providers, etc.; see [Development](docs/DEVELOPMENT.en.md) to build it yourself.
 
 > Verified on real devices: text answers and Visual Intelligence on Surge and Loon; follow-up chat and Gemini image generation syntax were tested by [@Rabbit-Spec](https://github.com/Rabbit-Spec) on iOS and Mac; Quantumult X remote rewrite import was tested by [@macdaox](https://github.com/macdaox) on a real device.
 > Shadowrocket has no official module documentation; the implementation is based on official changelogs and the configuration [@lijedi](https://github.com/lijedi) got working on a real device. [@find-deer-by-dust](https://github.com/find-deer-by-dust) tested it on 2.2.93 and iOS 27.3: Siri conversation, Writing Tools, Visual Intelligence, the settings-page account name, image generation, and custom prompts were all taken over, and DeepSeek balance and web search work.
-> The rest—runtime after Quantumult X import, and Stash—was not tested on a real device; it was written based on packet captures, official docs, and automated tests. The settings panel has a new UI and has not yet been checked on a real device.
+> Runtime after Quantumult X import and Stash remain untested on hardware. They rely on packet captures, official documentation and automated tests. On an iPad running Nextin, the updated panel opened and Siri returned the missing-key message.
 
 ## Disclaimer
 

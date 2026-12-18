@@ -6,6 +6,7 @@ import { build } from "esbuild";
 import { bundleOptions } from "../bundle-options.mjs";
 import { bytesToBase64 } from "../src/bytes.mjs";
 import { ENTRY_PATH, OAUTH_HOST, PANEL_PATH, SIRI_HOST } from "../src/constants.mjs";
+import { renderNextin } from "../src/module.mjs";
 import { fakePng, joinDeltas, parseFrames, reply, siriBody, startFakeProvider, startUpstream } from "./helpers.mjs";
 import { createLoon, createQuantumultX, createShadowrocket, createStash } from "./platform-env.mjs";
 
@@ -303,6 +304,45 @@ test("Shadowrocket：请求脚本走通对话、只交 response（同 Surge）�
 
 	const passThrough = await run(rocket, "SiriLLM.request.js", { body: JSON.stringify({ hello: 1 }) });
 	assert.equal(JSON.stringify(passThrough), "{}");
+});
+
+test("Nextin：按生成的规则分派请求，在 $rocket 模拟环境里从面板保存中转，再用 Siri 提问", async t => {
+	const up = await startUpstream((_, res) => reply(res, openaiReply("中转回答")));
+	t.after(() => up.close());
+	// Nextin 1.4.2 真机暴露了 $rocket。这里只模拟它与 Shadowrocket 共用的脚本接口。
+	const env = createShadowrocket();
+	const scripts = renderNextin({ scriptBase: "https://example.org/dist" })
+		.split("\n")
+		.filter(line => line.startsWith("SiriLLM."))
+		.map(line => ({
+			pattern: new RegExp(/, pattern=([^,]+)/.exec(line)[1]),
+			file: basename(new URL(/, script-path=([^,]+)/.exec(line)[1]).pathname),
+			readBody: line.includes("requires-body=true"),
+		}));
+	const send = async (url, body, headers = {}) => {
+		const matches = scripts.filter(script => script.pattern.test(url));
+		assert.equal(matches.length, 1);
+		const [script] = matches;
+		const request = { url, method: body ? "POST" : "GET", headers, body: script.readBody ? body : undefined };
+		return (await run(env, script.file, request)).response;
+	};
+	const origin = `https://${OAUTH_HOST}`;
+	const entry = await send(origin + ENTRY_PATH);
+	assert.equal(entry.status, 302);
+	const location = entry.headers.Location;
+	assert.equal((await send(location)).status, 200);
+	const save = origin + PANEL_PATH + "api/save";
+	const body = JSON.stringify({ set: relaySettings(up) });
+	assert.equal((await send(save, body)).status, 401);
+	const headers = { "x-siri-token": new URL(location).searchParams.get("t"), "sec-fetch-site": "same-origin" };
+	assert.equal((await send(save, body, { ...headers, "sec-fetch-site": "cross-site" })).status, 403);
+	assert.equal(env.store.has("SiriLLMSettings"), false);
+	assert.equal((await send(save, body, headers)).status, 200);
+	const out = await send(SIRI_URL, ask, { "User-Agent": "Siri" });
+	assert.equal(joinDeltas(parseFrames(out.body)).json.content, "中转回答");
+	assert.equal(up.requests[0].url, "/v1/chat/completions");
+	assert.equal(up.requests[0].body.model, "m");
+	assert.equal(up.requests[0].headers.authorization, "Bearer k");
 });
 
 test("Shadowrocket：恢复设置写成空串（没有删除接口），读取回到默认值", async () => {

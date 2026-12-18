@@ -1,5 +1,5 @@
 import { ARGUMENTS, ON_OFF } from "./arguments.mjs";
-import { ENTRY_PATH, IMAGE_HOST, OAUTH_HOST, PATTERNS, SIRI_HOST } from "./constants.mjs";
+import { ENTRY_PATH, IMAGE_HOST, OAUTH_HOST, PANEL_PATH, PATTERNS, SIRI_HOST } from "./constants.mjs";
 
 const NAME = "Siri 大模型";
 const AUTHOR = "baby";
@@ -242,6 +242,39 @@ export function renderShadowrocket({ version, date, scriptBase = "" }) {
 		"",
 		"[MITM]",
 		`hostname = %APPEND% ${HOSTS.join(", ")}`,
+		"",
+	].join("\n");
+}
+
+/**
+ * Nextin 实验性重写。面板入口和页面不读请求体，只有面板 API 和问答需要读。
+ * 沿用真机测过的正则写法，只加载 web 和 request 两个脚本。
+ * @param {{scriptBase?:string}} options scriptBase 同 renderModule
+ * @returns {string} 模块文件内容
+ */
+export function renderNextin({ scriptBase = "" }) {
+	const at = scriptUrl(scriptBase);
+	const origin = host => `^https://${host.replaceAll(".", "\\.")}`;
+	const oauth = origin(OAUTH_HOST);
+	const query = "([?].*)?$";
+	const script = (id, pattern, name, readBody) => {
+		const { body, timeout } = HOOKS.find(hook => hook.name === name);
+		const options = ["type=http-request", `pattern=${pattern}`];
+		if (readBody) options.push("requires-body=true");
+		options.push(`script-path=${at(name)}`);
+		if (readBody) options.push(`max-size=${body}`);
+		options.push(`timeout=${readBody ? timeout : PANEL_TIMEOUT}`);
+		return `SiriLLM.${id} = ${options.join(", ")}`;
+	};
+	return [
+		`#!name=${NAME} (Nextin)`,
+		"[MITM]",
+		`hostname = ${OAUTH_HOST}, ${SIRI_HOST}`,
+		"",
+		"[Script]",
+		script("page", `${oauth}/(${ENTRY_PATH.slice(1)}|${PANEL_PATH.slice(1)})${query}`, "web", false),
+		script("api", `${oauth}${PANEL_PATH}api/[a-z-]+${query}`, "web", true),
+		script("chat", `${origin(SIRI_HOST)}/v1/sessions/([A-Za-z0-9_-]+/)?responses${query}`, "request", true),
 		"",
 	].join("\n");
 }

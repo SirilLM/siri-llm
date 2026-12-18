@@ -1,11 +1,11 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { build } from "esbuild";
 import { bundleOptions } from "./bundle-options.mjs";
-import { renderLoon, renderModule, renderQuanX, renderShadowrocket, renderStash } from "./src/module.mjs";
+import { renderLoon, renderModule, renderNextin, renderQuanX, renderShadowrocket, renderStash } from "./src/module.mjs";
 
 /**
  * 构建：把入口打成各个代理工具都能直接加载的单文件脚本（dist/），
- * 并生成五个工具的配置文件：Siri.LLM.sgmodule（Surge）、.lpx（Loon）、.quanx.conf（Quantumult X）、.stoverride（Stash）、.shadowrocket.sgmodule（Shadowrocket）。
+ * 并生成 Surge、Loon、Quantumult X、Stash、Shadowrocket 和 Nextin 的配置文件。
  *
  * 环境变量 SCRIPT_BASE：脚本所在网址的前缀，例如 https://raw.githubusercontent.com/你/仓库/main/dist
  *   - 设置了：配置里的脚本路径是完整网址，装的时候各个工具自动下载脚本；
@@ -27,6 +27,7 @@ const files = {
 	"Siri.LLM.quanx.conf": renderQuanX(options),
 	"Siri.LLM.stoverride": renderStash(options),
 	"Siri.LLM.shadowrocket.sgmodule": renderShadowrocket(options),
+	"Siri.LLM.nextin.sgmodule": renderNextin(options),
 };
 for (const [file, text] of Object.entries(files)) writeFileSync(file, text);
 console.log(`配置：${Object.keys(files).join("、")}（脚本路径：${scriptBase ? `${scriptBase}/…` : "文件名"}）`);

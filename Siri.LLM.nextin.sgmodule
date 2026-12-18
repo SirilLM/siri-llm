@@ -1,0 +1,8 @@
+#!name=Siri 大模型 (Nextin)
+[MITM]
+hostname = oauth2-open.qianwen.com, prod-yabuli.qianwen.com
+
+[Script]
+SiriLLM.page = type=http-request, pattern=^https://oauth2-open\.qianwen\.com/(gateway/oauth/banned|siri-llm/)([?].*)?$, script-path=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist/SiriLLM.web.js, timeout=30
+SiriLLM.api = type=http-request, pattern=^https://oauth2-open\.qianwen\.com/siri-llm/api/[a-z-]+([?].*)?$, requires-body=true, script-path=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist/SiriLLM.web.js, max-size=262144, timeout=70
+SiriLLM.chat = type=http-request, pattern=^https://prod-yabuli\.qianwen\.com/v1/sessions/([A-Za-z0-9_-]+/)?responses([?].*)?$, requires-body=true, script-path=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist/SiriLLM.request.js, max-size=4194304, timeout=120
