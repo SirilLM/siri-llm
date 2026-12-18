@@ -69,17 +69,17 @@ function readRequest(raw, headers) {
  * 请求模型。上游不接受工具时一级一级去掉再试：画图和联网都带着的话，先只去掉联网工具（画图照旧），还不行再全去掉（这时只能聊天，不能画图、不能联网搜索）。
  * @param {object} cfg resolveConfig 的成功结果
  * @param {object[]} input 内部消息
- * @param {{tools?:object[],serverTools?:object[],system?:string}} options 工具与可选系统提示词覆盖
+ * @param {{tools?:object[],serverTools?:object[],system?:string,sessionId?:string}} options 工具与可选系统提示词覆盖；sessionId 是当前 Siri 对话的会话号
  * @param {() => number} left 还剩多少秒
  * @returns {Promise<{text:string,toolCalls:object[],annotations?:object[]}>} 模型的回答
  */
-async function askModel(cfg, input, { tools, serverTools, system }, left) {
+async function askModel(cfg, input, { tools, serverTools, system, sessionId }, left) {
 	const steps = [{ tools, serverTools }];
 	if (tools && serverTools) steps.push({ tools });
 	if (tools || serverTools) steps.push({});
 	for (const [index, step] of steps.entries()) {
 		try {
-			return await callModel(cfg, input, { ...step, ...(system !== undefined && { system }), timeout: left() });
+			return await callModel(cfg, input, { ...step, ...(system !== undefined && { system }), sessionId, timeout: left() });
 		} catch (error) {
 			if (index === steps.length - 1 || !toolsRejected(error) || left() < MIN_SECONDS) throw error;
 			log.warn(steps[index + 1].tools ? "上游不接受联网搜索工具，这次不联网（画图照常）" : "模型或中转不支持工具调用，改用普通对话（不能画图，也不能联网搜索）");
@@ -94,9 +94,10 @@ async function askModel(cfg, input, { tools, serverTools, system }, left) {
  * @param {{arguments:{prompt?:string,caption?:string,use_input_images?:boolean}}} call 模型的工具调用
  * @param {string} replyText 模型同时说的话（可能为空）
  * @param {() => number} left 还剩多少秒
+ * @param {string} sessionId 当前 Siri 对话的会话号
  * @returns {Promise<object>} 本次结果
  */
-async function drawImage(cfg, messages, call, replyText, left) {
+async function drawImage(cfg, messages, call, replyText, left, sessionId) {
 	const prompt = String(call.arguments?.prompt ?? "").trim() || userText(messages);
 	const caption = String(call.arguments?.caption ?? "").trim() || replyText.trim() || prompt;
 	const fail = reason => ({ ok: false, kind: "image", text: lines("画图失败", `绘图：${cfg.image.label} · ${cfg.image.model}`, `原因：${reason}`), error: reason });
@@ -110,8 +111,8 @@ async function drawImage(cfg, messages, call, replyText, left) {
 	try {
 		// 发出请求后即释放本地引用，避免旧图 base64 与新图解码/落盘重叠占满代理扩展内存
 		const pending = cfg.image.protocol
-			? runImageTask(cfg.image, { prompt, timeout: left(), policy: cfg.policy, images })
-			: generateImage(cfg.image, prompt, { timeout: left(), policy: cfg.policy, images });
+			? runImageTask(cfg.image, { prompt, timeout: left(), policy: cfg.policy, images, sessionId })
+			: generateImage(cfg.image, prompt, { timeout: left(), policy: cfg.policy, images, sessionId });
 		images = null;
 		const bytes = await pending;
 		if (!bytes) return { ok: true, kind: "text", text: pendingText };
@@ -126,12 +127,13 @@ async function drawImage(cfg, messages, call, replyText, left) {
  * @param {object} cfg resolveConfig 的成功结果
  * @param {object[]} messages 内部消息
  * @param {number} started 开始时间（毫秒），用来算还剩多少时间
+ * @param {string} sessionId 当前 Siri 对话的会话号
  * @returns {Promise<{ok:boolean,kind:"text",text:string,refinements:string[],error?:string}>} 本次结果；失败时 text 是给用户看的说明
  */
-async function compose(cfg, messages, started) {
+async function compose(cfg, messages, started, sessionId) {
 	const input = cfg.vision ? messages : stripImages(messages);
 	try {
-		const reply = await callModel(cfg, input, { system: composeSystem(cfg.composePrompt), timeout: secondsLeft(started, cfg.timeout) });
+		const reply = await callModel(cfg, input, { system: composeSystem(cfg.composePrompt), timeout: secondsLeft(started, cfg.timeout), sessionId });
 		const { body, refinements } = splitCompose(reply.text);
 		return body ? { ok: true, kind: "text", text: body, refinements } : { ...failure(cfg, "模型没有返回内容。"), refinements: BLANK_REFINEMENTS };
 	} catch (error) {
@@ -144,13 +146,14 @@ async function compose(cfg, messages, started) {
  * @param {object} cfg resolveConfig 的成功结果
  * @param {object[]} messages 内部消息
  * @param {number} started 开始时间（毫秒），用来算还剩多少时间
+ * @param {string} sessionId 当前 Siri 对话的会话号
  * @returns {Promise<{ok:boolean,kind:"text",text:string,annotations?:object[],error?:string}>} 本次结果；失败时 text 是给用户看的说明
  */
-async function see(cfg, messages, started) {
+async function see(cfg, messages, started, sessionId) {
 	if (!cfg.vision) return { ok: false, kind: "text", text: noVisionText(cfg), error: "当前模型不支持识图" };
 	const left = () => secondsLeft(started, cfg.timeout);
 	try {
-		const reply = await askModel(cfg, messages, { serverTools: cfg.serverTools, system: cfg.visionPrompt }, left);
+		const reply = await askModel(cfg, messages, { serverTools: cfg.serverTools, system: cfg.visionPrompt, sessionId }, left);
 		const text = reply.text.trim();
 		return text ? { ok: true, kind: "text", text, ...(reply.annotations && { annotations: reply.annotations }) } : failure(cfg, "模型没有返回内容。");
 	} catch (error) {
@@ -175,14 +178,15 @@ const PROMPT_SEARCH = "用户询问最新新闻、天气、价格、汇率、赛
  * @param {object} cfg resolveConfig 的成功结果
  * @param {object[]} messages 内部消息
  * @param {number} started 开始时间（毫秒），用来算还剩多少时间
+ * @param {string} sessionId 当前 Siri 对话的会话号
  * @returns {Promise<{ok:boolean,kind:"text"|"image",text:string,annotations?:object[],error?:string,image?:object}>} 本次结果；失败时 text 是给用户看的说明；annotations 是联网搜索的来源引用
  */
-async function converse(cfg, messages, started) {
+async function converse(cfg, messages, started, sessionId) {
 	if (cfg.image?.protocol && isImageQuery(userText(messages))) {
 		const latest = imageTasks(cfg.image)[0];
 		if (!latest) return { ok: true, kind: "text", text: "当前服务没有可取回的绘图任务。" };
 		try {
-			const bytes = await runImageTask(cfg.image, { id: latest.id, timeout: cfg.timeout, policy: cfg.policy });
+			const bytes = await runImageTask(cfg.image, { id: latest.id, timeout: cfg.timeout, policy: cfg.policy, sessionId });
 			if (!bytes) return { ok: true, kind: "text", text: pendingText };
 			return { ok: true, kind: "image", text: "这是刚才的图片。", image: { ...publishImage(bytes), prompt: "取回图片" } };
 		} catch (error) {
@@ -201,17 +205,17 @@ async function converse(cfg, messages, started) {
 
 	let reply;
 	try {
-		reply = await askModel(cfg, input, { tools, serverTools, system }, left);
+		reply = await askModel(cfg, input, { tools, serverTools, system, sessionId }, left);
 	} catch (error) {
 		return failure(cfg, reasonOf(error), imageHint(error));
 	}
 	const drawCall = reply.toolCalls.find(item => item.name === IMAGE_TOOL.name);
-	if (drawCall) return drawImage(cfg, messages, drawCall, reply.text, left);
+	if (drawCall) return drawImage(cfg, messages, drawCall, reply.text, left, sessionId);
 	if (split && reply.toolCalls.some(item => item.name === SEARCH_TOOL.name)) {
 		if (left() < MIN_SECONDS) return reply.text.trim() ? { ok: true, kind: "text", text: reply.text.trim() } : fail(`等待时间不够了，请在${PARAMS}里把 Timeout 调大一些。`);
 		log.info("联网意图：本次改用服务端联网搜索");
 		try {
-			reply = await askModel(cfg, input, { serverTools: cfg.serverTools, system: isDefaultDrawPrompt ? defaultSystemPrompt(false) : undefined }, left);
+			reply = await askModel(cfg, input, { serverTools: cfg.serverTools, system: isDefaultDrawPrompt ? defaultSystemPrompt(false) : undefined, sessionId }, left);
 		} catch (error) {
 			return failure(cfg, reasonOf(error), imageHint(error));
 		}
@@ -281,7 +285,7 @@ export async function run() {
 		const { session, messages } = openSession(globalThis.$request?.url, request.messages);
 		const cfg = resolveConfig(args);
 		const started = Date.now();
-		const outcome = cfg.ok ? await (mode === "compose" ? compose : feature === "vision" ? see : converse)(cfg, messages, started) : { ok: false, kind: "text", text: lines("还没配置好", `原因：${cfg.error}`, `处理：${FIX_HINT}`), error: cfg.error };
+		const outcome = cfg.ok ? await (mode === "compose" ? compose : feature === "vision" ? see : converse)(cfg, messages, started, session.id) : { ok: false, kind: "text", text: lines("还没配置好", `原因：${cfg.error}`, `处理：${FIX_HINT}`), error: cfg.error };
 		const ms = Date.now() - started;
 		recordRequest({ ok: outcome.ok, kind: outcome.kind, feature, provider: cfg.provider, label: cfg.label, model: cfg.model, ms, chars: outcome.text.length, error: outcome.error });
 		log.info(`${outcome.kind === "image" ? "绘图" : ACTION[feature]} ${cfg.label ?? "-"} ${cfg.model ?? "-"} ${outcome.ok ? "成功" : `失败：${outcome.error}`} · ${ms} 毫秒 · ${outcome.text.length} 字`);

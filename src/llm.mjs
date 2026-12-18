@@ -131,13 +131,46 @@ export function mergeHeaders(base, extra) {
 	return result;
 }
 
+/** 自定义服务商的「额外请求头」里，会换成当前 Siri 对话会话号的占位符 */
+export const SESSION_ID_PLACEHOLDER = "{session_id}";
+/** 能安全写进请求头的会话号：Siri 生成的 `sess_<uuid>`，以及正常中转回传的旧会话号；不接收换行、中文等 */
+const SESSION_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,160}$/;
+
+/**
+ * 按当前会话渲染自定义服务商的额外请求头。
+ * 带 `{session_id}` 的项在拿到合法会话号时替换（可以出现多次）；没有会话号或会话号格式不对时整行省略，
+ * 不把占位符原样发给上游。面板测试、列模型等没有对话的入口会先生成一次性会话号再传进来。
+ * 不含占位符的头原样保留。
+ * @param {Record<string, string>|undefined} headers 自定义服务商保存的额外请求头
+ * @param {string} [sessionId] 当前 Siri 对话的会话号
+ * @returns {Record<string, string>|undefined} 可发给上游的额外请求头
+ */
+export function resolveSessionHeaders(headers, sessionId) {
+	if (!headers) return headers;
+	const id = typeof sessionId === "string" && SESSION_ID_PATTERN.test(sessionId) ? sessionId : "";
+	let templated = false;
+	const resolved = {};
+	for (const [name, value] of Object.entries(headers)) {
+		if (typeof value !== "string" || !value.includes(SESSION_ID_PLACEHOLDER)) {
+			resolved[name] = value;
+			continue;
+		}
+		templated = true;
+		if (id) resolved[name] = value.replaceAll(SESSION_ID_PLACEHOLDER, id);
+	}
+	return templated ? resolved : headers;
+}
+
 /**
  * 发给服务商的请求头：默认的头 + 认证 + 用户在自定义服务商里加的头（User-Agent 用用户指定的）。
+ * 额外请求头里的 `{session_id}` 按传入的会话号填充（见 resolveSessionHeaders）。
  * @param {object} cfg 配置（来自 resolveConfig，或画图 / 列模型用的同形配置）
  * @param {Record<string, string>} [defaults] 这类请求自己要带的头，如 Content-Type
+ * @param {string} [sessionId] 当前 Siri 对话的会话号；没有对话时留空
  * @returns {Record<string, string>} 请求头
  */
-export const requestHeaders = (cfg, defaults = {}) => mergeHeaders({ ...defaults, Accept: "application/json", "User-Agent": cfg.userAgent || USER_AGENT, ...authHeaders(cfg) }, cfg.headers);
+export const requestHeaders = (cfg, defaults = {}, sessionId = "") =>
+	mergeHeaders({ ...defaults, Accept: "application/json", "User-Agent": cfg.userAgent || USER_AGENT, ...authHeaders(cfg) }, resolveSessionHeaders(cfg.headers, sessionId));
 
 /** 发给对话模型前去掉本地生成图引用（仅用于本地改图，不能作为 assistant 图片发给上游） */
 const modelParts = parts => parts.filter(part => part.type !== "image_ref");
@@ -207,11 +240,11 @@ function setTools(body, tools, serverTools, shape) {
  * @param {object} cfg resolveConfig 的成功结果
  * @param {string} system 系统提示词
  * @param {{role:string,parts:object[]}[]} messages 内部消息
- * @param {{maxTokens?:number,tools?:{name:string,description:string,parameters:object}[],serverTools?:object[]}} [options] maxTokens 覆盖 cfg.maxTokens；tools 是可以让模型调用的工具；serverTools 是服务商自己执行的工具（如 DeepSeek 联网搜索），原样放进 tools
+ * @param {{maxTokens?:number,tools?:{name:string,description:string,parameters:object}[],serverTools?:object[],sessionId?:string}} [options] maxTokens 覆盖 cfg.maxTokens；tools 是可以让模型调用的工具；serverTools 是服务商自己执行的工具（如 DeepSeek 联网搜索），原样放进 tools；sessionId 是当前 Siri 对话的会话号，用于填充额外请求头里的 `{session_id}`
  * @returns {{url:string,headers:Record<string,string>,body:string}} 请求
  */
-export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens, tools, serverTools } = {}) {
-	const headers = requestHeaders(cfg, { "Content-Type": "application/json" });
+export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens, tools, serverTools, sessionId } = {}) {
+	const headers = requestHeaders(cfg, { "Content-Type": "application/json" }, sessionId);
 	const finish = (url, body) => ({ url, headers, body: JSON.stringify({ ...body, ...cfg.body }) });
 	if (cfg.format === "anthropic") {
 		const body = {
@@ -498,13 +531,13 @@ export function stripThinking(text) {
  * 调用模型并返回完整回答。连接被对方断开、或上游回 503（太忙）且时间够用时，会自动重发一次（见 fetchWithRetry）。
  * @param {object} cfg resolveConfig 的成功结果
  * @param {{role:string,parts:object[]}[]} messages 内部消息
- * @param {{maxTokens?:number,timeout?:number,tools?:object[],serverTools?:object[],now?:Date,system?:string}} [options] 覆盖 cfg 里的 maxTokens / timeout（秒）、系统提示词（默认用 cfg.system，写作工具用自己的），可调用的工具、服务商自己执行的工具（见 buildRequest），以及写进系统提示词的「当前时间」（默认取现在，测试时可以传入）
+ * @param {{maxTokens?:number,timeout?:number,tools?:object[],serverTools?:object[],now?:Date,system?:string,sessionId?:string}} [options] 覆盖 cfg 里的 maxTokens / timeout（秒）、系统提示词（默认用 cfg.system，写作工具用自己的），可调用的工具、服务商自己执行的工具（见 buildRequest），写进系统提示词的「当前时间」（默认取现在，测试时可以传入），以及当前 Siri 对话的会话号（填充额外请求头里的 `{session_id}`）
  * @returns {Promise<{text:string,toolCalls:{name:string,arguments:object}[],annotations?:object[]}>} 回答文本、工具调用和网址引用
  * @throws {UpstreamError} 网络失败、非 2xx、上游报错时，message 是可直接给用户看的中文
  */
-export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeout, tools, serverTools, now = new Date(), system = cfg.system } = {}) {
+export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeout, tools, serverTools, now = new Date(), system = cfg.system, sessionId } = {}) {
 	// 每次请求都在系统提示词最后附上手机上的当前时间（见 src/now.mjs）
-	const request = buildRequest(cfg, `${system}\n\n${describeNow(now)}`, messages, { ...(maxTokens !== undefined && { maxTokens }), tools, serverTools });
+	const request = buildRequest(cfg, `${system}\n\n${describeNow(now)}`, messages, { ...(maxTokens !== undefined && { maxTokens }), tools, serverTools, sessionId });
 	let response;
 	try {
 		response = await fetchWithRetry({ url: request.url, method: "POST", headers: request.headers, body: request.body, timeout, ...(cfg.policy && { policy: cfg.policy }) });

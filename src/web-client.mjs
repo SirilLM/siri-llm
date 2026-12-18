@@ -591,7 +591,7 @@ export function client(boot) {
 					after: () => {},
 				}),
 				textRow({ title: "User-Agent", name: field("UserAgent"), placeholder: view.defaults.userAgent }),
-				areaRow({ title: "额外请求头", hint: "一行一个「名称: 值」，值只能是英文。", value: val(field("Headers")), placeholder: "HTTP-Referer: https://example.com\nX-Title: Siri", rows: 3, oninput: event => edit(field("Headers"), event.target.value) }),
+				areaRow({ title: "额外请求头", hint: "一行一个「名称: 值」，值只能是英文。\n{session_id} 会换成当前 Siri 对话的会话号；同一对话不变。测试连接、列模型、面板画图没有对话，会各自生成一次性会话号。", value: val(field("Headers")), placeholder: "HTTP-Referer: https://example.com\nX-Title: Siri\nx-session-id: {session_id}", rows: 3, oninput: event => edit(field("Headers"), event.target.value) }),
 				areaRow({ title: "额外请求体参数", hint: "写成 JSON 对象，会合并进每次请求，同名的以这里为准。\n推理模型想关掉思考，一般在这里加一个参数，具体看服务商的文档。", value: val(field("Body")), placeholder: '{"enable_thinking": false}', rows: 3, oninput: event => edit(field("Body"), event.target.value) }),
 			);
 			if (item.format === "openai" || item.format === "azure") {

@@ -1,6 +1,7 @@
 import { fetch } from "./deps.mjs";
 import { headerOf } from "./headers.mjs";
 import { UpstreamError, apiRoot, errorMessage, failureText, notJsonError, requestHeaders } from "./llm.mjs";
+import { newSessionId } from "./siri.mjs";
 import { extractModelThinking } from "./thinking.mjs";
 
 /** 最多返回多少个模型名（个别中转会列出上千个） */
@@ -20,14 +21,15 @@ export const isChatModel = id => !NOT_CHAT.test(id);
  * 构造「列出模型」的请求：OpenAI 兼容（含 Responses）的是 GET {前缀}/models，Claude 是 GET {前缀}/models?limit=1000。
  * 自定义服务商里设的 User-Agent 和额外请求头也会带上（有的中转没有它们连模型列表都不给看）。
  * @param {{format:string,provider:string,baseURL:string,key:string,userAgent?:string,headers?:object}} source 对话配置（resolveConfig 的成功结果），或画图的配置加上 format: "openai"
+ * @param {string} [sessionId] 当前对话的会话号，用于填充额外请求头里的 `{session_id}`
  * @returns {{url:string,headers:Record<string,string>}} 请求
  */
-export function buildModelsRequest(source) {
+export function buildModelsRequest(source, sessionId) {
 	const root = apiRoot(source.baseURL);
-	if (source.format === "gemini") return { url: `${root.replace(/\/openai$/i, "")}/models?pageSize=1000`, headers: requestHeaders(source) };
+	if (source.format === "gemini") return { url: `${root.replace(/\/openai$/i, "")}/models?pageSize=1000`, headers: requestHeaders(source, {}, sessionId) };
 	return {
 		url: source.format === "anthropic" ? `${root}/models?limit=1000` : `${root}/models`,
-		headers: requestHeaders(source),
+		headers: requestHeaders(source, {}, sessionId),
 	};
 }
 
@@ -79,13 +81,13 @@ export const parseModels = (status, body, contentType) => parseModelsWithMeta(st
 /**
  * 向服务商要一份可用的模型列表及附带的思考能力元数据。
  * @param {{format:string,provider:string,baseURL:string,key:string,policy?:string}} source 对话配置，或画图的配置加上 format: "openai" 和 policy
- * @param {{timeout?:number}} [options] 超时（秒）
+ * @param {{timeout?:number,sessionId?:string}} [options] 超时（秒）；sessionId 是当前对话的会话号，列模型没有对话，默认生成一次性会话号
  * @returns {Promise<{models:string[],meta:Record<string,{levels?:string[],thinking?:boolean}>}>} 模型名与能力元数据
  * @throws {UpstreamError} 网络失败、非 2xx、返回里没有模型信息时，message 是可直接给用户看的中文
  */
-export async function listModelsWithMeta(source, { timeout = 15 } = {}) {
+export async function listModelsWithMeta(source, { timeout = 15, sessionId = newSessionId() } = {}) {
 	if (source.format === "azure") throw new UpstreamError("Azure OpenAI 没法列出部署，请直接填部署名称。");
-	const { url, headers } = buildModelsRequest(source);
+	const { url, headers } = buildModelsRequest(source, sessionId);
 	let response;
 	try {
 		response = await fetch({ url, method: "GET", headers, timeout, ...(source.policy && { policy: source.policy }) });
@@ -98,7 +100,7 @@ export async function listModelsWithMeta(source, { timeout = 15 } = {}) {
 /**
  * 向服务商要一份可用的模型列表。
  * @param {{format:string,provider:string,baseURL:string,key:string,policy?:string}} source 对话配置，或画图的配置加上 format: "openai" 和 policy
- * @param {{timeout?:number}} [options] 超时（秒）
+ * @param {{timeout?:number,sessionId?:string}} [options] 超时（秒）；sessionId 用于额外请求头里的 `{session_id}`
  * @returns {Promise<string[]>} 模型名
  */
 export const listModels = async (source, options) => (await listModelsWithMeta(source, options)).models;

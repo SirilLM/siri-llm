@@ -2,6 +2,7 @@ import { secondsLeft } from "./budget.mjs";
 import { Storage, fetch, wait } from "./deps.mjs";
 import { buildImageRequest, readImageResult, parseImageResponse } from "./image.mjs";
 import { UpstreamError, apiRoot } from "./llm.mjs";
+import { newSessionId } from "./siri.mjs";
 
 const KEY = "SiriLLMImageTasks";
 const DAY = 86400000;
@@ -14,8 +15,8 @@ const protocols = {
 			if (!/\/images\/(generations|edits)$/.test(request.url)) throw new UpstreamError("异步绘图需要 OpenAI 兼容的图片接口。");
 			return { ...request, method: "POST", url: request.url + "/async" };
 		},
-		query(image, id) {
-			const { headers } = buildImageRequest(image, "");
+		query(image, id, sessionId) {
+			const { headers } = buildImageRequest(image, "", [], sessionId);
 			return { method: "GET", headers, url: apiRoot(image.baseURL) + "/images/tasks/" + id };
 		},
 		parse({ status, body }) {
@@ -55,7 +56,7 @@ const queryPattern = new RegExp("^(?:请)?(?:查看|取回|看看)(?:刚才|上�
 export const isImageQuery = text => queryPattern.test(text);
 
 // 提交最多一次。只有取得任务号后才轮询；查询和下载失败都允许稍后重取。
-export async function runImageTask(image, { prompt, images, id, timeout, policy }) {
+export async function runImageTask(image, { prompt, images, id, timeout, policy, sessionId = newSessionId() }) {
 	const adapter = Object.hasOwn(protocols, image.protocol) && protocols[image.protocol];
 	if (!adapter) throw new UpstreamError("未开启异步绘图。");
 	const start = Date.now();
@@ -69,7 +70,7 @@ export async function runImageTask(image, { prompt, images, id, timeout, policy 
 	const created = existing?.created ?? start;
 	let task = existing;
 	if (!task) {
-		const request = adapter.submit(buildImageRequest(image, prompt, images));
+		const request = adapter.submit(buildImageRequest(image, prompt, images, sessionId));
 		images = null;
 		task = await send(request);
 		remember(image, task, created);
@@ -89,7 +90,7 @@ export async function runImageTask(image, { prompt, images, id, timeout, policy 
 		queryNow = false;
 		if (left() < 1) return null;
 		const remaining = Math.ceil((until - Date.now()) / 1000);
-		const next = await send(adapter.query(image, task.id), existing && !image.pollSeconds ? left() : Math.max(1, remaining));
+		const next = await send(adapter.query(image, task.id, sessionId), existing && !image.pollSeconds ? left() : Math.max(1, remaining));
 		if (next.id !== task.id) throw new UpstreamError("绘图任务号不匹配。");
 		if (next.status !== task.status) remember(image, next, created);
 		task = next;

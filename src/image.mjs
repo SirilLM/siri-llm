@@ -2,7 +2,8 @@ import { secondsLeft } from "./budget.mjs";
 import { base64ToBytes, bytesToBase64, describeImage, randomHex } from "./bytes.mjs";
 import { IMAGE_HOST, IMAGE_PATH, USER_AGENT } from "./constants.mjs";
 import { headerOf } from "./headers.mjs";
-import { UpstreamError, apiRoot, endpoint, errorMessage, failureText, fetchWithRetry, mergeHeaders, notJsonError } from "./llm.mjs";
+import { UpstreamError, apiRoot, endpoint, errorMessage, failureText, fetchWithRetry, mergeHeaders, notJsonError, resolveSessionHeaders } from "./llm.mjs";
+import { newSessionId } from "./siri.mjs";
 import { CHUNK_CHARS, MAX_CHUNKS, loadImage, saveImage } from "./state.mjs";
 import { GEMINI_ROOT, isGeminiURL, isOpenAIURL, isXAIURL } from "./urls.mjs";
 
@@ -67,21 +68,23 @@ function buildOpenAIEditBody(image, prompt, images) {
  * @param {{baseURL:string,key:string,model:string,extra:object,userAgent?:string,headers?:object}} image resolveConfig 里的 image 配置（自定义服务商的 User-Agent 和额外请求头也会带上）
  * @param {string} prompt 画图或改图用的描述
  * @param {{mime:string,data:string}[]} [images] 要修改的参考照片；为空时走文生图
+ * @param {string} [sessionId] 当前 Siri 对话的会话号；用于填充额外请求头里的 `{session_id}`，没有对话时留空
  * @returns {{url:string,headers:Record<string,string>,body:string}} 请求
  * @throws {UpstreamError} 带参考图但当前绘图服务商不支持改图时
  */
-export function buildImageRequest(image, prompt, images = []) {
+export function buildImageRequest(image, prompt, images = [], sessionId = "") {
 	const headers = { "Content-Type": "application/json", Accept: "application/json", "User-Agent": image.userAgent || USER_AGENT };
+	const extraHeaders = resolveSessionHeaders(image.headers, sessionId);
 	if (isGeminiURL(image.baseURL)) {
 		const parts = [...images.map(({ mime, data }) => ({ inlineData: { mimeType: mime, data } })), { text: prompt }];
 		return {
 			url: `${GEMINI_ROOT}/models/${encodeURIComponent(image.model.replace(/^models\//, ""))}:generateContent`,
-			headers: mergeHeaders({ ...headers, ...(image.key && { "x-goog-api-key": image.key }) }, image.headers),
+			headers: mergeHeaders({ ...headers, ...(image.key && { "x-goog-api-key": image.key }) }, extraHeaders),
 			body: JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: { responseModalities: ["IMAGE"], ...image.extra } }),
 		};
 	}
 	const root = apiRoot(image.baseURL);
-	const auth = mergeHeaders({ ...headers, ...(image.key && { Authorization: `Bearer ${image.key}` }) }, image.headers);
+	const auth = mergeHeaders({ ...headers, ...(image.key && { Authorization: `Bearer ${image.key}` }) }, extraHeaders);
 	if (images.length > 0) {
 		if (usesOpenAIEdit(image)) {
 			return {
@@ -183,12 +186,12 @@ async function downloadImage(url, { timeout, policy }) {
  * 请求画图或改图接口，读出结果（图片内容或网址）。
  * @param {object} image resolveConfig 里的 image 配置
  * @param {string} prompt 画图或改图用的描述
- * @param {{timeout:number,policy?:string,images?:{mime:string,data:string}[]}} options 请求能用多少秒、请求策略，以及可选的参考照片
+ * @param {{timeout:number,policy?:string,images?:{mime:string,data:string}[],sessionId?:string}} options 请求能用多少秒、请求策略、可选的参考照片，以及当前 Siri 对话的会话号
  * @returns {Promise<{b64?:string,url?:string}>} 图片的 base64 内容或下载网址
  * @throws {UpstreamError} 请求失败、不支持改图、返回里没有图片时
  */
-async function requestImage(image, prompt, { timeout, policy, images = [] }) {
-	const request = buildImageRequest(image, prompt, images);
+async function requestImage(image, prompt, { timeout, policy, images = [], sessionId = "" }) {
+	const request = buildImageRequest(image, prompt, images, sessionId);
 	let response;
 	try {
 		response = await fetchWithRetry({ ...request, method: "POST", timeout, ...(policy && { policy }) });
@@ -202,22 +205,22 @@ async function requestImage(image, prompt, { timeout, policy, images = [] }) {
  * 调用画图或改图接口，拿到图片字节。默认带的参数（optionalExtra）上游不认、回 400 / 422 时，去掉它再请求一次，和没有这个默认值时的请求一样。
  * @param {object} image resolveConfig 里的 image 配置（ok 为 true 的那种）
  * @param {string} prompt 画图或改图用的描述
- * @param {{timeout:number,policy?:string,images?:{mime:string,data:string}[]}} options 生成加下载一共能用多少秒、请求策略，以及可选的参考照片
+ * @param {{timeout:number,policy?:string,images?:{mime:string,data:string}[],sessionId?:string}} options 生成加下载一共能用多少秒、请求策略、可选的参考照片，以及当前 Siri 对话的会话号（面板里直接测试画图时没有对话，默认生成一次性会话号）
  * @returns {Promise<Uint8Array>} 图片字节
  * @throws {UpstreamError} 请求失败、不支持改图、返回里没有图片时
  */
 export async function generateImage(image, prompt, options = {}) {
-	let { timeout, policy, images = [] } = options;
+	let { timeout, policy, images = [], sessionId = newSessionId() } = options;
 	options = null;
 	const started = Date.now();
 	let result;
 	try {
-		result = await requestImage(image, prompt, { timeout, policy, images });
+		result = await requestImage(image, prompt, { timeout, policy, images, sessionId });
 	} catch (error) {
 		const optional = (image.optionalExtra ?? []).filter(key => key in image.extra);
 		if (optional.length === 0 || ![400, 422].includes(error.status)) throw error;
 		const extra = Object.fromEntries(Object.entries(image.extra).filter(([key]) => !optional.includes(key)));
-		result = await requestImage({ ...image, extra }, prompt, { timeout: Math.max(1, secondsLeft(started, timeout)), policy, images });
+		result = await requestImage({ ...image, extra }, prompt, { timeout: Math.max(1, secondsLeft(started, timeout)), policy, images, sessionId });
 	}
 	// 上游响应已拿到，解码或下载新图前释放旧图引用，降低代理扩展峰值内存
 	images = null;

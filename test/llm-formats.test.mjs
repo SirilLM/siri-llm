@@ -4,7 +4,7 @@ import { surge } from "./surge-global.mjs";
 import { resolveConfig } from "../src/config.mjs";
 import { USER_AGENT } from "../src/constants.mjs";
 import { IMAGE_TOOL } from "../src/image.mjs";
-import { UpstreamError, apiRoot, authHeaders, buildRequest, callModel, imageRejected, mergeHeaders, parseResponse, requestHeaders, stripThinking } from "../src/llm.mjs";
+import { SESSION_ID_PLACEHOLDER, UpstreamError, apiRoot, authHeaders, buildRequest, callModel, imageRejected, mergeHeaders, parseResponse, requestHeaders, resolveSessionHeaders, stripThinking } from "../src/llm.mjs";
 import { reply, startUpstream } from "./helpers.mjs";
 
 const text = t => ({ role: "user", parts: [{ type: "text", text: t }] });
@@ -55,6 +55,47 @@ test("requestHeaders：默认带 Accept 和程序自己的 User-Agent；自定�
 	assert.equal(headers["user-agent"], "overridden", "额外请求头里写的最优先");
 	assert.equal(headers.Authorization, "Bearer own");
 	assert.equal(requestHeaders(custom({ UserAgent: "Claude-Code/1.0" }))["User-Agent"], "Claude-Code/1.0");
+});
+
+test("resolveSessionHeaders / requestHeaders：额外请求头里的 {session_id} 换成传入的会话号；没有会话号或格式不对就整行省略，静态头不受影响", () => {
+	assert.equal(SESSION_ID_PLACEHOLDER, "{session_id}");
+	const headers = {
+		"x-session-id": SESSION_ID_PLACEHOLDER,
+		"X-Combined": `pre-${SESSION_ID_PLACEHOLDER}-${SESSION_ID_PLACEHOLDER}`,
+		"X-Title": "Siri",
+	};
+	assert.deepEqual(resolveSessionHeaders(headers, "sess_6f6c2f0a-51d4-4b1e-8c48-123456789abc"), {
+		"x-session-id": "sess_6f6c2f0a-51d4-4b1e-8c48-123456789abc",
+		"X-Combined": "pre-sess_6f6c2f0a-51d4-4b1e-8c48-123456789abc-sess_6f6c2f0a-51d4-4b1e-8c48-123456789abc",
+		"X-Title": "Siri",
+	});
+	for (const missing of [undefined, null, "", "   ", "sess bad", "sess\r\nX-Injected: 1", "会话", "a".repeat(161)]) {
+		assert.deepEqual(resolveSessionHeaders(headers, missing), { "X-Title": "Siri" }, JSON.stringify(missing));
+	}
+	assert.deepEqual(resolveSessionHeaders({ "X-Static": "1" }, "sess-a"), { "X-Static": "1" }, "不含占位符的原样保留");
+	assert.equal(resolveSessionHeaders(undefined, "sess-a"), undefined);
+	const cfg = custom({ Headers: `x-session-id: ${SESSION_ID_PLACEHOLDER}\nX-Title: Siri` });
+	assert.equal("x-session-id" in requestHeaders(cfg), false, "没有会话的请求不带占位符头");
+	assert.equal(requestHeaders(cfg)["X-Title"], "Siri");
+	assert.equal(requestHeaders(cfg, {}, "sess_a-1")["x-session-id"], "sess_a-1");
+	assert.equal(requestHeaders(cfg, {}, "sess_a-1").Authorization, "Bearer k1");
+});
+
+test("buildRequest / callModel：把 sessionId 传给请求头；不带 sessionId 时占位符不出现，其他调用方不受影响", async t => {
+	const up = await startUpstream((_, res) => reply(res, { choices: [{ message: { role: "assistant", content: "ok" } }] }));
+	t.after(() => up.close());
+	const cfg = custom({ Headers: "x-session-id: {session_id}\nX-Title: Siri" }, { Provider: "custom:ab12cd" });
+	const built = buildRequest(cfg, "系统", [text("你好")], { sessionId: "sess_build-1" });
+	assert.equal(built.headers["x-session-id"], "sess_build-1");
+	const without = buildRequest(cfg, "系统", [text("你好")]);
+	assert.equal("x-session-id" in without.headers, false);
+	assert.equal(without.headers["X-Title"], "Siri");
+	// 实际走一遍 callModel（替换 cfg 里的地址到本机假上游）
+	const live = { ...cfg, baseURL: up.url + "/v1" };
+	await callModel(live, [text("你好")], { sessionId: "sess_call-1", timeout: 5 });
+	assert.equal(up.requests.at(-1).headers["x-session-id"], "sess_call-1");
+	await callModel(live, [text("你好")], { timeout: 5 });
+	assert.equal(up.requests.at(-1).headers["x-session-id"], undefined);
 });
 
 test("buildRequest（OpenAI Responses）：发到 /responses；instructions + input；图片是 input_image，助手的话是 output_text；store 固定为 false", () => {
