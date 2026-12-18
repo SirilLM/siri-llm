@@ -53,6 +53,19 @@ These tools each have a config file; links are in the [README](../README.en.md#i
 - If Shadowrocket stops intercepting after a module update, create the HTTPS decryption certificate again to recover.
 - Quantumult X scripts cannot pass requests through unchanged: when a takeover switch is off or a request is unrecognized, the script re-sends the original request to Qwen itself and returns Qwen's answer.
 
+## Nextin
+
+Experimental support ([issue #2](https://github.com/SirilLM/siri-llm/issues/2)). The module loads the settings panel and Q&A scripts only. It omits account name replacement and local image delivery. Keep image generation off. Writing Tools and Visual Intelligence share the Q&A endpoint. For text only, turn both off under 接管.
+
+1. Select Rule mode in Nextin, enable HTTPS rewrite and check that the device trusts the local CA. Disable other SiriLLM groups to avoid overlapping rules.
+2. Under Settings → HTTPS Rewrite, import `Siri.LLM.nextin.sgmodule` from the [installation list](../README.en.md#installation). Check for **3 scripts and 2 hostnames**. Enable the group and reconnect.
+3. Open Qwen’s Feedback & Appeals (反馈与申诉) in system settings. Look for the Siri 大模型 panel. With a fresh configuration, leave the key blank and ask Siri to ask Qwen a question. A missing Grok key message confirms the Q&A script ran. You can switch providers under 模型.
+4. Verify the script source before adding credentials. Test and save your settings, ask Siri a question, then check the model and status under 概览 → 最近请求. To revert, disable the group and reconnect.
+
+**Still seeing Qwen’s original feedback page?** Module import and script loading are separate steps. Check whether the device can download both files referenced by the three `script-path` entries. If needed, host matching versions of `SiriLLM.web.js` and `SiriLLM.request.js` on a trusted HTTPS server. Update all three URLs and reimport, or [build with `SCRIPT_BASE`](DEVELOPMENT.en.md#self-hosting-scripts). Keep panel links containing tokens private.
+
+On an iPad Air M3 with Nextin 1.4.2, the panel and missing-key prompt worked with the original scripts served over the LAN. Script loading from GitHub Raw failed on that network. Live model calls, follow-ups, Writing Tools and Visual Intelligence still need device testing.
+
 ## macOS
 
 It also works on a Mac, with the same installation steps. Two differences:

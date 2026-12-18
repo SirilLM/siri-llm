@@ -3,12 +3,12 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { ARGUMENTS } from "../src/arguments.mjs";
 import { bundleOptions } from "../bundle-options.mjs";
-import { ENTRY_PATH, IMAGE_HOST, OAUTH_HOST, PATTERNS, SIRI_HOST } from "../src/constants.mjs";
-import { renderLoon, renderModule, renderQuanX, renderShadowrocket, renderStash } from "../src/module.mjs";
+import { ENTRY_PATH, IMAGE_HOST, OAUTH_HOST, PANEL_PATH, PATTERNS, SIRI_HOST } from "../src/constants.mjs";
+import { renderLoon, renderModule, renderNextin, renderQuanX, renderShadowrocket, renderStash } from "../src/module.mjs";
 
 /**
- * 五个工具的配置文件：写法对照各工具格式（.sgmodule / .lpx / .quanx.conf / .stoverride / .shadowrocket.sgmodule），
- * 并且彼此对得上：拦截地址、主机名、超时、参数、脚本文件名。
+ * 五份完整配置对照各工具的格式，并核对拦截地址、主机名、超时、参数、脚本文件名。
+ * Nextin 只加载两个脚本，单独检查。
  */
 const BASE = "https://raw.example.com/me/repo/main/dist";
 const ICON = "https://raw.githubusercontent.com/SirilLM/siri-llm/main/icons/siri-llm.png";
@@ -245,6 +245,40 @@ test("Shadowrocket：元信息紧凑写法（#!key=value），没有 [Panel]、#
 		assert.equal(Boolean(match[5]), hook.binary, `${name} 二进制`);
 		assert.equal(Number(match[6]), hook.timeout, `${name} 超时`);
 	}
+});
+
+test("Nextin：两个主机，面板页面不读正文，接口和问答沿用原脚本的上限和超时", () => {
+	const text = renderNextin({ scriptBase: `${BASE}/` });
+	assert.deepEqual(section(text, "[MITM]"), [`hostname = ${OAUTH_HOST}, ${SIRI_HOST}`]);
+	const scripts = section(text, "[Script]");
+	assert.equal(scripts.length, 3);
+	for (const [id, name, limit] of [["page", "web", 0], ["api", "web", 262144], ["chat", "request", 4194304]]) {
+		const line = scripts.find(item => item.startsWith(`SiriLLM.${id} = type=http-request, pattern=`));
+		assert.ok(line, id);
+		const args = line.split(", ");
+		assert.ok(args.includes(`script-path=${BASE}/SiriLLM.${name}.js`));
+		assert.ok(args.includes(`timeout=${limit ? surgeHook(name).timeout : 30}`));
+		assert.deepEqual(args.filter(a => /^(requires-body|max-size)=/.test(a)), limit ? ["requires-body=true", `max-size=${limit}`] : []);
+	}
+	assert.doesNotMatch(text, /%APPEND%|engine=|argument=|binary-body-mode/);
+});
+
+test("Nextin：入口、页面、接口、首问和追问各只匹配一条，账号、图片和相似路径都不匹配", () => {
+	const scripts = section(renderNextin(options), "[Script]").map(line => {
+		const [, id, pattern] = /^SiriLLM\.(\w+) = type=http-request, pattern=([^,]+),/.exec(line);
+		return { id, re: new RegExp(pattern) };
+	});
+	const match = url => scripts.filter(s => s.re.test(url)).map(s => s.id);
+	const oauth = `https://${OAUTH_HOST}`;
+	const panel = oauth + PANEL_PATH;
+	const sessions = `https://${SIRI_HOST}/v1/sessions/`;
+	for (const url of [oauth + ENTRY_PATH, oauth + ENTRY_PATH + "?a=1", panel, panel + "?t=abc"]) assert.deepEqual(match(url), ["page"], url);
+	for (const action of ["state", "save", "clear-stats?x=1"]) assert.deepEqual(match(panel + "api/" + action), ["api"], action);
+	for (const path of ["responses", "a_b-1/responses?x=1"]) assert.deepEqual(match(sessions + path), ["chat"], path);
+	for (const url of [
+		oauth + "/gateway/oauth2/me", oauth + ENTRY_PATH + "/more", panel + "api/", panel + "api/save/extra",
+		sessions + "a/b/responses", sessions + "responses-old", panel.replace(".", "x"), `https://${IMAGE_HOST}${PANEL_PATH}`,
+	]) assert.deepEqual(match(url), [], url);
 });
 
 test("五个文件里的主机名一样、拦截地址都是 constants 里的那四条、脚本文件名都是打包出来的那几个", () => {

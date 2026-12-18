@@ -6,7 +6,7 @@
 
 ```bash
 npm test                         # 全部测试（不会访问外网）
-npm run build                    # 打包脚本并生成五个工具的配置
+npm run build                    # 打包脚本并生成六个工具的配置
 npm run dev                      # 在电脑上预览设置面板
 ```
 
@@ -70,7 +70,7 @@ src/platform.mjs     当前是哪个代理工具，及报错里对应的说法
 src/forward.mjs      Quantumult X 的「原样放行」：脚本重发原请求
 src/constants.mjs    要拦截的主机名与 pattern
 src/arguments.mjs    模块参数表（各工具的配置文件由它生成）
-src/module.mjs       生成五个配置：.sgmodule（Surge）、.lpx（Loon）、.quanx.conf（Quantumult X，给远程重写用，不带段头）、.stoverride（Stash）、.shadowrocket.sgmodule（Shadowrocket，没有 [Panel] 和参数，脚本用 WebView 引擎）
+src/module.mjs       生成六个配置：.sgmodule（Surge）、.lpx（Loon）、.quanx.conf（Quantumult X，给远程重写用，不带段头）、.stoverride（Stash）、.shadowrocket.sgmodule（Shadowrocket，没有 [Panel] 和参数，脚本用 WebView 引擎）、.nextin.sgmodule（Nextin，实验性）
 src/deps.mjs         统一从 util 取用工具；补上 Loon / Stash / Shadowrocket 删存储、Quantumult X 取二进制
 src/request.entry.mjs  esbuild 入口：打包成 dist/SiriLLM.request.js（对话脚本）
 src/account.entry.mjs  esbuild 入口：打包成 dist/SiriLLM.account.js（账号信息脚本）
@@ -81,13 +81,13 @@ dev/panel-server.mjs 在电脑上预览设置面板（npm run dev）
 test/fake-dom.mjs、test/panel-harness.mjs  在 Node 里运行设置面板网页端程序的假浏览器和测试台
 test/glass-env.mjs   主题脚本的假浏览器（假 localStorage、matchMedia、theme-color 标签、滚动事件）和假的 siriGlass
 test/platform-env.mjs  Loon / Quantumult X / Stash / Shadowrocket 的假运行环境（Surge 的是 surge-env.mjs）
-test/platforms.test.mjs  五个配置文件的写法和互相一致；platform-runtime.test.mjs 在四个假环境里跑打包后的脚本
+test/platforms.test.mjs  对照五份完整配置，单测 Nextin 的三条规则。platform-runtime.test.mjs 在模拟环境里跑打包后的脚本
 test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明和代入；yaml-subset.mjs 是配套的严格 YAML 解析器
 ```
 
 - 为什么不用 util 的包入口：它在加载时会解析整个 `$argument`，日志开到 `DEBUG` 会把密钥打出来，它的 `qs.parse` 还会截断含 `=` 的值、遇到单独的 `%` 直接抛错。所以参数由 `src/config.mjs` 自己解析，只按需引入 util 的具体模块，见 `src/deps.mjs`。
 - 测试跑的是最终打包出来的脚本：放进一个只有 Surge（或 Loon / Quantumult X / Stash / Shadowrocket）全局变量的沙盒里，没有 Node 的 `require` / `process`。打包结果必须是纯 ASCII，所以源码里正则里的中文要写成 Unicode 转义。
-- 五个工具的差别只在三处：配置文件的写法（`src/module.mjs`）、脚本交出结果的方式（`src/log.mjs` 的 `complete`）、存储删除和二进制请求（`src/deps.mjs`）。本地回复统一写成 Surge 的 `{response:{…}}`，放行统一写成 `{}`，由 `complete` 转成各工具认的格式。
+- 各工具的差别主要在三处：配置文件的写法（`src/module.mjs`）、脚本交出结果的方式（`src/log.mjs` 的 `complete`）、存储删除和二进制请求（`src/deps.mjs`）。本地回复统一写成 Surge 的 `{response:{…}}`，放行统一写成 `{}`，由 `complete` 转成各工具认的格式。
 - 模块参数、`argument=`、代码三处都由 `src/arguments.mjs` 保持一致，测试会检查。设置面板能保存的项也必须和模块参数一一对应（`src/settings-rules.mjs`），少一项、多一项都会让测试失败。
 - Stash 的覆写参数（`arguments`）同样由参数表生成：只有 `1` / `0` 的做成 `switch`，有固定选项的做成 `select`，其余是 `input`。Stash 脚本的 `argument` 是字符串，所以每个脚本和磁贴写成 `{"名称":${args.名称|json},…}`，Stash 代入后脚本拿到一段 JSON 文本，`parseArgument` 解开它（开关的 `true` / `false` 变成 `1` / `0`）。万一 Stash 没有代入（模板原样留在 `$argument` 里），`parseArgument` 解析出来是空，设置面板里存的设置照常生效。
 - 设置面板的网页端程序（`src/web-client.mjs`）是一个自给自足的函数，页面把它的源码原样放进 `<script>`。测试在隔离的沙盒里用假浏览器运行它（也运行打包压缩后的版本），所以它引用了模块里的任何变量都会当场失败；同时检查它不使用 `innerHTML` 之类会把文字当成网页代码的接口。
@@ -102,6 +102,7 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 - 画图的默认参数：`gpt-image*` 在非 Google 地址默认带 `output_format: jpeg`。官方 OpenAI 的预设自带；中转和自定义服务商是默认值，记在 `image.optionalExtra`（`imageExtra`，`src/config.mjs`），`generateImage` 遇到 400 / 422 时去掉它重试一次，没有这个默认值时能用的中转照旧能用。
 - 改图与连续改图：`generate_image` 多一个可选参数 `use_input_images`（不进 `required`，不会传的模型也能用）。原图取自对话里最近一条带照片或已生成图片引用（`image_ref`）的消息，最多 4 张（`sourceImages`）；画图成功后会在 assistant 会话记录里附带轻量的 `{ type: "image_ref", id, mime }`（指向本地 `SiriLLMImage_<id>`，不重复占 `SiriLLMSessions` 配额，发给对话模型前会被过滤掉），追问改图时按 id 读回原图，已被淘汰的引用自动跳过。与 `ImageEditURL` 匹配的中转或自定义绘图地址使用 OpenAI JSON 改图。默认只有 Gemini（`inlineData`）、ChatGPT 和 Grok（JSON 版 `/images/edits`；xAI 单图用 `image`，多图用 `images`）的官方地址能改图（`canEditImages`，要和 `buildImageRequest` 的分支一起改）。别的地址：模型明确要改图（`use_input_images: true`）时报错；只是消息里带着照片、模型没传这个参数时照旧按文字画图，免得以前能画的中转变成失败。`buildImageRequest` 要放在 `requestImage` 的 `try` 外面，否则「不支持改图」会被包成「连不上画图服务」；`optionalExtra` 的重试也要带上 `images`。OpenAI 和 xAI 的写法对照官方接口文档（OpenAI 规范里 `/images/edits` 的 `application/json` 变体、xAI 的图片编辑文档），用本地假上游测过，没用真实密钥试过；Gemini 由 PR 作者用真实密钥试过。
 - Quantumult X 的请求超时：官方 `sample.conf` 写明 `$task.fetch` 默认 10 秒超时，文档没有给调大的办法。util 的 `fetch` 把 `Timeout` 换算成毫秒放进请求对象的 `timeout` 字段，并另设定时器兜底；QX 认不认这个字段没验证过，所以 `Timeout` 在 QX 上只确定能缩短。下载图片的二进制请求（`src/deps.mjs`）不带这个字段。要验证：QX 里用一个答得超过 10 秒的模型，`Timeout` 设 60，看是不是 10 秒左右断开，断开时报「连不上模型服务」。
+- Nextin 1.4.2 在 iPad 上提供 `$rocket`，沿用 Shadowrocket 的脚本接口。实验性重写把面板页面和 API 拆开，只让 API 和问答读取请求体。见[重写格式](https://nextin.wiki/docs/features/https-rewrite/)和[真机验证范围](USAGE.md#nextin)。
 - Shadowrocket：没有官方的模块文档。WebView 引擎来自官方更新日志（2.2.78「添加 WebView 脚本引擎支持」），写法参照 [@lijedi](https://github.com/lijedi) 在真机上跑通的手动配置（http-request、WebView 引擎、读请求体）；紧凑写法和 `requires-body=true` 来自 [@leozvc](https://github.com/leozvc) 的提交，没有对照官方文档。画图要脚本提前返回二进制响应，官方更新日志里这项修复在 2.2.83 测试版。util 在小火箭上删不掉存储（`removeItem` 返回 `false`），所以 `src/deps.mjs` 写空串；`policy` 由 util 写成 `X-Surge-Proxy` 请求头，没有去掉，小火箭认不认没查到。[@find-deer-by-dust](https://github.com/find-deer-by-dust) 在 2.2.93、iOS 27.3 上实测过对话、写作工具、视觉智能、账号名和画图（见[使用说明](USAGE.md)的已知限制）；更新模块后不再接管时，重新创建 HTTPS 解密证书即可恢复。要验证：设一次 `Policy`。
 - README 致谢的头像墙（`README.md` 和 `README.en.md` 各一份，顺序和各自的致谢列表一致）：写法和 openclaw 的贡献者墙一样，是没有样式的 `<a><img></a>`，圆角是 GitHub 渲染出来的。不用 contrib.rocks 这类按提交记录取人的图：贡献者的改动是我们收下后整份提交的，仓库的贡献者名单里只有提交的人。加一个人：两份都复制一条，换掉登录名；头像地址里的编号取自 `https://api.github.com/users/<登录名>` 返回的 `id`；`s=96` 给高分屏用，显示宽度仍是 48。
 
@@ -119,7 +120,7 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 
 配置里的图标固定用 `src/module.mjs` 里的 `ICON`，也就是仓库的 `icons/siri-llm.png`（Surge、Loon、Stash、Shadowrocket 有图标字段，Quantumult X 没有）。前缀不以 `/dist` 结尾、或没设，就不写图标。
 
-仓库里提交的五个配置文件是用 `SCRIPT_BASE=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist` 构建的。改了代码重新构建、提交前要带上同样的 `SCRIPT_BASE`，否则配置会退回相对路径，从 raw 链接就装不了了。
+仓库里提交的六个配置文件是用 `SCRIPT_BASE=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist` 构建的。改了代码重新构建、提交前要带上同样的 `SCRIPT_BASE`，否则配置会退回相对路径，从 raw 链接就装不了了。
 
 ## 没做的想法
 
