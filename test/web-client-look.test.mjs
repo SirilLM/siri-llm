@@ -20,13 +20,13 @@ async function openLook(options = {}) {
 test("页面上没有主题脚本：设置页不显示「外观」，其余卡片照旧", async () => {
 	const panel = await openPanel({ args: GROK });
 	panel.go("设置");
-	assert.deepEqual(panel.titles(), ["通用", "维护", "关于"]);
-	assert.equal(panel.app.findAll(element => element.hasClass("slot")).length, 3);
+	assert.deepEqual(panel.titles(), ["流式输出", "通用", "维护", "关于"]);
+	assert.equal(panel.app.findAll(element => element.hasClass("slot")).length, 4);
 });
 
 test("设置页第一张卡片是「外观」：支持在「高斯模糊」与「简约」之间切换，无恢复默认按钮，不进入保存栏", async () => {
 	const { panel, glass } = await openLook();
-	assert.deepEqual(panel.titles(), [LOOK, "通用", "维护", "关于"]);
+	assert.deepEqual(panel.titles(), [LOOK, "流式输出", "通用", "维护", "关于"]);
 	assert.deepEqual(panel.labels(LOOK), ["主题"]);
 	assert.equal(panel.cardButton(LOOK, "高斯模糊").getAttribute("aria-pressed"), "true");
 	assert.equal(panel.cardButton(LOOK, "简约").getAttribute("aria-pressed"), "false");

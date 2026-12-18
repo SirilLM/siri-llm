@@ -35,7 +35,7 @@ export function client(boot) {
 	let saving = false;
 	let toastTimer = 0;
 	/** 只属于界面的临时状态 */
-	const ui = { page: "overview", open: {}, promptMode: {}, modelMeta: { chat: {}, image: {} }, testText: "", testResult: null, testBusy: false, drawText: "", drawResult: null, drawBusy: false, balanceBusy: false, sheet: null };
+	const ui = { page: "overview", open: {}, promptMode: {}, modelMeta: { chat: {}, image: {} }, testText: "", testResult: null, testBusy: false, drawText: "", drawResult: null, drawBusy: false, streamResult: null, streamBusy: false, balanceBusy: false, sheet: null };
 
 	/** 要当成元素属性（而不是网页标签属性）来设置的几项，它们的当前值和用户的操作有关 */
 	const LIVE = new Set(["value", "disabled", "selected"]);
@@ -246,12 +246,11 @@ export function client(boot) {
 		return row(h("span", { class: "label", onclick: () => input.focus() }, title), input, after);
 	};
 
-	/** 密钥输入框：已保存的密钥只显示遮住的样子，留空表示不改；输入的内容在界面上用圆点遮住 */
-	const secretRow = (title, item) => {
-		const name = keyName(item);
+	/** 通用秘密输入框（密钥、流式令牌）：已保存只显示遮住的样子，留空表示不改 */
+	const secretInputRow = (title, name, blank) => {
 		const info = view.secrets[name];
 		const clearing = Object.hasOwn(draft, name) && draft[name] === "";
-		let hint = keyOptional(item) ? "没有可以留空" : "必填";
+		let hint = blank;
 		if (info) hint = "已填写" + (info.hint ? " " + info.hint : "");
 		if (clearing) hint = "保存后会清除";
 		const input = h("input", {
@@ -269,22 +268,28 @@ export function client(boot) {
 		return row(h("span", { class: "label", onclick: () => input.focus() }, title), input);
 	};
 
-	/** 「清除密钥」按钮：只在这把密钥已经保存、而且这次还没动它的时候出现 */
-	const clearKeyRow = (item, cardId) =>
-		view.secrets[keyName(item)] && !Object.hasOwn(draft, keyName(item))
+	/** 密钥输入框：已保存的密钥只显示遮住的样子，留空表示不改；输入的内容在界面上用圆点遮住 */
+	const secretRow = (title, item) => secretInputRow(title, keyName(item), keyOptional(item) ? "没有可以留空" : "必填");
+
+	/** 清除秘密项按钮 */
+	const clearSecretRow = (name, text, cardId) =>
+		view.secrets[name] && !Object.hasOwn(draft, name)
 			? actionRow(
 					button({
-						text: "清除密钥",
+						text,
 						small: true,
 						danger: true,
 						onclick: () => {
-							draft[keyName(item)] = "";
+							draft[name] = "";
 							syncBar();
 							renderOne(cardId);
 						},
 					}),
 				)
 			: null;
+
+	/** 「清除密钥」按钮：只在这把密钥已经保存、而且这次还没动它的时候出现 */
+	const clearKeyRow = (item, cardId) => clearSecretRow(keyName(item), "清除密钥", cardId);
 
 	/** 下拉选择：点一下弹出系统自带的选择器 */
 	const selectRow = ({ title, name, options, fallback, after, intercept }) => {
@@ -370,6 +375,7 @@ export function client(boot) {
 		if (status.balanceSupported) rows.push(row(label("余额"), h("span", { class: "value" }, ui.balanceBusy ? "查询中……" : status.balance || "查不到"), linkButton("刷新", refreshBalance)));
 		rows.push(staticRow("设置页账号名", status.accountName));
 		rows.push(staticRow("绘图", config.image ? (config.image.ok ? config.image.label + SEP + config.image.model : config.image.error) : "未启用", config.image && !config.image.ok ? "bad" : ""));
+		if (config.stream?.enabled) rows.push(staticRow("流式", "已开启", "good"));
 		if (status.test) rows.push(staticRow("最近测试", status.test, status.testOk ? "good" : "bad"));
 		return card(
 			{},
@@ -408,13 +414,13 @@ export function client(boot) {
 	const logRow = entry => {
 		const tone = entry.pass ? "muted" : entry.ok ? "good" : "bad";
 		const name = featureName(entry.feature) + (entry.kind === "image" ? SEP + "绘图" : "");
-		const detail = entry.pass ? [entry.when, "原样交给千问"] : [entry.when, entry.seconds, entry.chars ? entry.chars + " 字" : "", entry.model];
+		const detail = entry.pass ? [entry.when, "原样交给千问"] : entry.stream ? [entry.when, "流式转发", entry.model] : [entry.when, entry.seconds, entry.chars ? entry.chars + " 字" : "", entry.model];
 		return h(
 			"div",
 			{ class: "row log" },
 			chip(FEATURE_ICON[entry.feature] || "message", tone),
 			grow(h("p", { class: "l1" }, name), h("p", { class: "l2" }, detail.filter(Boolean).join(SEP)), entry.error ? h("p", { class: "err" }, entry.error) : null),
-			badge(entry.pass ? "放行" : entry.ok ? "成功" : "失败", tone),
+			badge(entry.pass ? "放行" : entry.stream ? "流式" : entry.ok ? "成功" : "失败", tone),
 		);
 	};
 
@@ -800,6 +806,39 @@ export function client(boot) {
 
 	// ---------- 设置页 ----------
 
+	const streamCard = () => {
+		const on = val("EnableStream") === "1";
+		const hasUrl = Boolean(val("StreamURL").trim());
+		const qx = tool === "Quantumult X";
+		const hint = qx ? "Quantumult X 仅本地非流式" : on && hasUrl ? "已开启" : hasUrl ? "已配置，未开启" : "默认关闭，配置后自动测试";
+		const rows = [
+			textRow({ title: "服务地址", name: "StreamURL", placeholder: "https://your-worker.workers.dev" }),
+			secretInputRow("访问令牌", "StreamToken", "选填"),
+			clearSecretRow("StreamToken", "清除令牌", "stream"),
+			actionRow(button({ text: "一键部署到 Cloudflare", primary: true, disabled: qx, onclick: openCloudflareDeploy }), button({ text: "测试流式", busy: ui.streamBusy, onclick: runStreamTest })),
+		];
+		if (ui.streamBusy) rows.push(wait("测试中……"));
+		else if (ui.streamResult) {
+			const res = ui.streamResult;
+			const meta = [res.ok ? "连通" : "失败", res.ms === undefined ? "" : seconds(res.ms), res.region ? "节点 " + res.region : "", res.storage ? "存储 " + res.storage : ""].filter(Boolean).join(SEP);
+			const okBody = res.body || (on ? res.warning || "连通正常。" : [res.warning, "连通正常，开开关并保存启用。"].filter(Boolean).join("\n"));
+			rows.push(resultRow({ ok: res.ok, meta, body: res.ok ? okBody : res.error }));
+		}
+		return card(
+			{
+				title: "流式输出",
+				hint,
+				action: switchControl(on, "启用流式输出", next => {
+					if (next && !val("StreamURL").trim()) return toast("请先填服务地址或一键部署", "bad");
+					edit("EnableStream", next ? "1" : "0");
+					renderOne("stream");
+				}),
+			},
+			list(rows),
+			foot("默认关闭；部署或保存地址后自动测试，通过即自动开，未通过由你决定。密钥存本地。"),
+		);
+	};
+
 	const generalCard = () => {
 		const levels = [
 			["OFF", "关闭"],
@@ -873,10 +912,10 @@ export function client(boot) {
 		{ id: "models", label: "模型", glyph: "cpu", cards: ["model", "search", "test", "image"] },
 		{ id: "prompts", label: "提示词", glyph: "text", cards: ["prompt:SystemPrompt", "prompt:ComposePrompt", "prompt:VisionPrompt"] },
 		{ id: "features", label: "接管", glyph: "toggle", cards: ["intro", "feature:vision", "feature:compose", "feature:chat", "feature:account"] },
-		{ id: "settings", label: "设置", glyph: "sliders", cards: ["look", "general", "maintenance", "about"] },
+		{ id: "settings", label: "设置", glyph: "sliders", cards: ["look", "stream", "general", "maintenance", "about"] },
 	];
 
-	const BUILDERS = { hero: heroCard, stats: statsCard, takeover: takeoverCard, history: historyCard, model: modelCard, search: searchCard, test: testCard, image: imageCard, intro: introCard, look: lookCard, general: generalCard, maintenance: maintenanceCard, about: aboutCard };
+	const BUILDERS = { hero: heroCard, stats: statsCard, takeover: takeoverCard, history: historyCard, model: modelCard, search: searchCard, test: testCard, image: imageCard, intro: introCard, look: lookCard, stream: streamCard, general: generalCard, maintenance: maintenanceCard, about: aboutCard };
 
 	/** 按 id 生成一张卡片 */
 	const build = id => {
@@ -998,6 +1037,7 @@ export function client(boot) {
 	async function save() {
 		saving = true;
 		syncBar();
+		const verifyStream = ("StreamURL" in draft || "StreamToken" in draft) && !("EnableStream" in draft);
 		const result = await api("save", { set: draft });
 		saving = false;
 		if (!result.ok) {
@@ -1009,7 +1049,8 @@ export function client(boot) {
 		ui.promptMode = {};
 		renderAll();
 		syncBar();
-		toast("已保存");
+		if (verifyStream && tool !== "Quantumult X" && view.values.StreamURL && view.values.EnableStream !== "1") await autoVerifyStream();
+		else toast("已保存");
 		refreshBalance();
 	}
 
@@ -1069,6 +1110,40 @@ export function client(boot) {
 		ui.drawResult = await api("draw", { values: draft, prompt: ui.drawText });
 		ui.drawBusy = false;
 		renderOne("image");
+	}
+
+	async function runStreamTest() {
+		ui.streamBusy = true;
+		ui.streamResult = null;
+		renderOne("stream");
+		ui.streamResult = await api("stream-test", { values: draft });
+		ui.streamBusy = false;
+		renderOne("stream");
+	}
+
+	/** 手动保存流式地址/令牌后自动测一次连通：通过则自动打开开关，未通过保持关闭由用户决定 */
+	async function autoVerifyStream() {
+		ui.streamBusy = true;
+		ui.streamResult = null;
+		renderOne("stream");
+		const res = await api("stream-test", { values: {} });
+		ui.streamBusy = false;
+		if (!view) return;
+		if (res.ok && !("EnableStream" in draft) && !("StreamURL" in draft)) {
+			const enabled = await api("save", { set: { EnableStream: "1" } });
+			if (!view) return;
+			if (enabled.ok) {
+				view = enabled;
+				ui.streamResult = { ...res, body: [res.warning, "测试通过，已自动开启。"].filter(Boolean).join("\n") };
+				if (Object.keys(draft).length === 0) renderAll();
+				else renderOne("stream");
+				syncBar();
+				return toast("已通过测试并自动开启");
+			}
+		}
+		ui.streamResult = res.ok ? res : { ...res, error: res.error + "\n未自动开启，可重测或手动开开关。" };
+		renderOne("stream");
+		toast(res.ok ? "已保存" : "已保存，测试未通过（未开启）", res.ok ? "" : "bad");
 	}
 
 	async function clearStats() {
@@ -1196,6 +1271,81 @@ export function client(boot) {
 		}
 		body.replaceChildren(search, items);
 		fill();
+	}
+
+	/** 一键部署到 Cloudflare：首次填 CF 令牌后保存在本地（遮罩显示），后续可一键更新或随时清除 */
+	function openCloudflareDeploy() {
+		const sheet = { target: "cf-deploy", busy: false };
+		ui.sheet = sheet;
+		const body = openSheet("一键部署到 Cloudflare");
+		const savedCf = view.secrets.CloudflareToken;
+		const plain = { type: "text", autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: "false", enterkeyhint: "done" };
+		const tokenInput = h("input", { ...plain, class: "secret", placeholder: savedCf ? "已填写" + (savedCf.hint ? " " + savedCf.hint : "") : "粘贴 Cloudflare API 令牌" });
+		const accountInput = h("input", { ...plain, placeholder: "留空自动获取" });
+		const statusBox = h("div", {});
+		const runBtn = button({
+			text: "开始部署并测试",
+			primary: true,
+			onclick: async () => {
+				const cfToken = tokenInput.value.trim();
+				if (!cfToken && !view.secrets.CloudflareToken) return statusBox.replaceChildren(h("p", { class: "sheet-note bad" }, "请先粘贴 CF 令牌。"));
+				sheet.busy = true;
+				runBtn.disabled = true;
+				statusBox.replaceChildren(wait("部署测试中，约 3-10 秒……"));
+				const result = await api("stream-deploy", { cfToken, accountId: accountInput.value.trim(), values: draft });
+				if (ui.sheet !== sheet) return;
+				sheet.busy = false;
+				runBtn.disabled = false;
+				if (!result.ok) {
+					ui.streamResult = { ok: false, ms: result.ms, error: result.error };
+					renderOne("stream");
+					return statusBox.replaceChildren(h("div", { class: "list boxed" }, resultRow({ ok: false, meta: "部署失败", body: result.error })));
+				}
+				tokenInput.value = "";
+				view = result.view;
+				delete draft.StreamURL;
+				delete draft.StreamToken;
+				delete draft.EnableStream;
+				ui.streamResult = result.tested
+					? { ok: true, ms: result.ms, region: result.region, storage: result.storage, body: [result.warning, "测试通过，已自动开启：" + result.url].filter(Boolean).join("\n") }
+					: { ok: false, ms: result.ms, error: "已保存 " + result.url + (result.enabled ? "" : "，未自动开启") + "：\n" + (result.probeError || "测试失败") + (result.enabled ? "" : "\n可稍后重测或手动开开关。") };
+				closeSheet();
+				renderAll();
+				syncBar();
+				toast(result.tested ? "已部署并通过测试，已自动开启" : result.enabled ? "已更新，但测试未通过" : "已部署，测试未通过（未开启）", result.tested ? "" : "bad");
+			},
+		});
+		const clearRow = savedCf
+			? actionRow(
+					button({
+						text: "清除 CF 令牌",
+						small: true,
+						danger: true,
+						onclick: async () => {
+							const res = await api("stream-deploy", { clearToken: true });
+							if (!res.ok) return toast(res.error);
+							view = res.view;
+							openCloudflareDeploy();
+							toast("已清除 CF 令牌");
+						},
+					}),
+				)
+			: null;
+		body.append(
+			h("p", { class: "group-title" }, "1. 创建 CF 令牌（选 Edit Cloudflare Workers）"),
+			h(
+				"div",
+				{ class: "list boxed" },
+				row(
+					grow(h("p", { class: "l1" }, "打开 Cloudflare 令牌页"), h("p", { class: "l2" }, "Policies 选 Edit Cloudflare Workers；Account 选 All accounts；勿设 IP 过滤，TTL 留空")),
+					h("a", { class: "link", href: "https://dash.cloudflare.com/profile/api-tokens", target: "_blank", rel: "noopener noreferrer" }, "去打开"),
+				),
+			),
+			h("p", { class: "group-title" }, "2. 粘贴令牌一键部署"),
+			h("div", { class: "list boxed" }, row(h("span", { class: "label", onclick: () => tokenInput.focus() }, "CF 令牌"), tokenInput), clearRow, row(h("span", { class: "label", onclick: () => accountInput.focus() }, "Account ID"), accountInput), actionRow(runBtn)),
+			statusBox,
+			foot("CF 令牌存本地遮罩显示，可留空更新或清除。"),
+		);
 	}
 
 	/** 添加服务商：弹出模板列表，点一个就照它新建一份自定义服务商（还只是草稿，点「保存」才写入） */

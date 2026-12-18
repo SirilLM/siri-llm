@@ -1,11 +1,12 @@
 import { describeAccount } from "./account.mjs";
-import { ARGUMENTS } from "./arguments.mjs";
 import { cachedBalance, getBalance, supportsBalance } from "./balance.mjs";
 import { bytesToBase64 } from "./bytes.mjs";
+import { deployCloudflareWorker, readCfToken, saveCfToken } from "./cf-deploy.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "./compose.mjs";
-import { TIMEOUT, defaultSystemPrompt, maskKey, resolveConfig, resolveImageConfig } from "./config.mjs";
-import { USER_AGENT } from "./constants.mjs";
+import { DEFAULT_ACCOUNT_TEXT, TIMEOUT, defaultSystemPrompt, maskKey, resolveConfig, resolveImageConfig, resolveStreamConfig } from "./config.mjs";
+import { STREAM_PROTOCOL_VERSION, USER_AGENT } from "./constants.mjs";
 import { CUSTOM_FIELDS, FORMATS, MAX_CUSTOM, TEMPLATES, customName, parseIds, parseProviderId } from "./custom.mjs";
+import { fetch } from "./deps.mjs";
 import { describeFeatures } from "./features.mjs";
 import { generateImage, inspectImage } from "./image.mjs";
 import { failureText } from "./llm.mjs";
@@ -13,8 +14,9 @@ import { isChatModel, listModelsWithMeta } from "./models.mjs";
 import { describeEntry, describeTest } from "./panel.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "./providers.mjs";
 import { clearSettings, loadArgs, readSettings, saveSettings } from "./settings.mjs";
-import { isSettingName, normalizeValues } from "./settings-rules.mjs";
+import { SETTING_NAMES, isSettingName, normalizeValues } from "./settings-rules.mjs";
 import { readState, recordTest, resetStats } from "./state.mjs";
+import { canStream } from "./stream.mjs";
 import { testModel } from "./test-model.mjs";
 import { THINKING_CATALOG } from "./thinking.mjs";
 import { isGeminiURL } from "./urls.mjs";
@@ -27,7 +29,9 @@ import { DEFAULT_VISION_PROMPT } from "./vision.mjs";
  */
 
 /** 各个操作最多等多少秒。浏览器等不到数据超过一分钟就会放弃，所以都要比 60 小 */
-const WAIT = { test: 50, models: 15, draw: 55, balance: 8 };
+const WAIT = { test: 50, models: 15, draw: 55, balance: 8, stream: 10, deploy: 50 };
+/** 可能被 OpenAI / Claude / Gemini 地区限制的常见边缘机房代码 */
+const RESTRICTED_REGIONS = /^(?:HKG|MAC|CHN|SZX|SHA|BJS|CAN|PVG|PEK)$/i;
 const DRAW_PROMPT = "a baby penguin on an ice floe, flat illustration";
 /** 版本号：打包时由 esbuild 换成 package.json 里的值（见 bundle-options.mjs）；直接运行源码（测试、本地预览）时没有，面板里显示「开发版」 */
 const VERSION = typeof __SIRI_LLM_VERSION__ === "undefined" ? "" : __SIRI_LLM_VERSION__;
@@ -49,10 +53,19 @@ export class ApiError extends Error {
  */
 const plain = text => text.replace(/\uff08[A-Za-z]+\uff09/g, "");
 
-/** 每个参数的默认值（来自模块参数表） */
-const DEFAULTS = Object.fromEntries(ARGUMENTS.map(({ name, value }) => [name, value]));
+/** 非空参数的默认值（不引入含大量模块说明文本的 arguments.mjs，避免打进网页脚本） */
+const DEFAULTS = {
+	...Object.fromEntries(Object.values(PROVIDERS).map(({ arg, model }) => [`${arg}Model`, model])),
+	Provider: DEFAULT_PROVIDER,
+	RelayFormat: "openai",
+	WebSearch: "0",
+	Timeout: String(TIMEOUT.default),
+	EnableStream: "0",
+	AccountText: DEFAULT_ACCOUNT_TEXT,
+	LogLevel: "WARN",
+};
 /** 存密钥的那些参数：值不会出现在任何响应里 */
-const SECRET_NAMES = new Set(Object.values(PROVIDERS).map(({ arg }) => `${arg}Key`));
+const SECRET_NAMES = new Set([...Object.values(PROVIDERS).map(({ arg }) => `${arg}Key`), "StreamToken"]);
 
 /**
  * 给前端用的服务商清单。
@@ -67,13 +80,14 @@ const describeProviders = () =>
  * @param {object|null} image resolveImageConfig 的结果（对话配置不完整时 cfg 里没有它，所以单独传）
  * @returns {{ok:boolean,error?:string,label?:string,model?:string,image:null|{ok:boolean,label?:string,model?:string,error?:string}}} 概况
  */
-function summarize(cfg, image) {
+function summarize(cfg, image, stream) {
 	return {
 		ok: cfg.ok,
 		...(cfg.ok ? {} : { error: plain(cfg.error) }),
 		label: cfg.label,
 		model: cfg.model,
 		image: image === null ? null : image.ok ? { ok: true, label: image.label, model: image.model } : { ok: false, error: plain(image.error) },
+		stream: stream ? { enabled: canStream({ stream }), configured: true, url: stream.url } : null,
 	};
 }
 
@@ -88,13 +102,14 @@ export function buildView() {
 	const state = readState();
 	const values = {};
 	const secrets = {};
-	for (const { name, value } of ARGUMENTS) {
+	for (const name of SETTING_NAMES) {
+		if (name === "CustomIds") continue;
 		if (SECRET_NAMES.has(name)) {
 			const key = (args[name] ?? "").replace(/^Bearer\s+/i, "");
 			// 只给前端「有没有填」和遮住的样子；太短的密钥连遮住的样子也不给
 			secrets[name] = key ? { hint: key.length > 12 ? maskKey(key) : "" } : null;
 		} else {
-			values[name] = args[name] ?? value;
+			values[name] = args[name] ?? DEFAULTS[name] ?? "";
 		}
 	}
 	// 别名和大小写规范成面板里下拉选项的写法
@@ -105,6 +120,9 @@ export function buildView() {
 	// 开关统一成 1 / 0（接管项没填、填空都是打开；联网搜索只有填 1 才是打开）
 	for (const item of features) values[item.arg] = item.enabled ? "1" : "0";
 	values.WebSearch = args.WebSearch === "1" ? "1" : "0";
+	values.EnableStream = args.EnableStream === "1" ? "1" : "0";
+	const cfKey = readCfToken();
+	secrets.CloudflareToken = cfKey ? { hint: cfKey.length > 12 ? maskKey(cfKey) : "" } : null;
 	// 自定义服务商：编号清单和每一份的设置；密钥和上面一样，只给「有没有填」和遮住的样子
 	const customIds = parseIds(args.CustomIds);
 	values.CustomIds = customIds.join(",");
@@ -148,7 +166,7 @@ export function buildView() {
 		features,
 		stats,
 		history: records.map(describeEntry),
-		config: summarize(cfg, resolveImageConfig(args)),
+		config: summarize(cfg, resolveImageConfig(args), resolveStreamConfig(args)),
 		status: {
 			test: test ? describeTest(test) : "",
 			testOk: test ? test.ok : null,
@@ -279,6 +297,101 @@ async function balance() {
 	return { ok: true, balance: text ?? null, accountName: describeAccount(cfg, text) };
 }
 
+/** 探测流式 Worker 健康状态、延迟、边缘节点与存储类型（供「测试流式」与「一键部署」共用） */
+async function probeStreamHealth({ url, token, policy, timeout }) {
+	const started = Date.now();
+	let response;
+	try {
+		response = await fetch({
+			url: `${url}/health`,
+			method: "GET",
+			headers: { Accept: "application/json", "User-Agent": USER_AGENT, ...(token && { Authorization: `Bearer ${token}` }) },
+			timeout,
+			...(policy && { policy }),
+		});
+	} catch (error) {
+		const raw = failureText(error);
+		const msg = /handshake failure|TLSError|SSL handshake|0A000410/i.test(raw)
+			? "TLS 握手失败：新 workers.dev 证书约需 1-3 分钟，请稍后重试；确认 *.workers.dev 走美/日/新节点且 CF 邮箱已验证。"
+			: `连不上流式服务：${raw}`;
+		return { ok: false, ms: Date.now() - started, error: msg };
+	}
+	const ms = Date.now() - started;
+	if (response.status === 401 || response.status === 403) return { ok: false, ms, error: `流式令牌不对（HTTP ${response.status}）。` };
+	if (response.status < 200 || response.status >= 300) return { ok: false, ms, error: `流式服务 HTTP ${response.status}。` };
+	let data;
+	try {
+		data = JSON.parse(typeof response.body === "string" ? response.body : "");
+	} catch {
+		return { ok: false, ms, error: "健康检查返回非 JSON，请检查地址。" };
+	}
+	if (!data?.ok) return { ok: false, ms, error: "健康检查未通过。" };
+	const region = typeof data.region === "string" ? data.region : "";
+	const storage = typeof data.storage === "string" ? data.storage : "";
+	const version = Number(data.v) || 0;
+	const notes = [];
+	if (version && version !== STREAM_PROTOCOL_VERSION) notes.push(`版本不一致（v${version}/v${STREAM_PROTOCOL_VERSION}），请更新 Worker。`);
+	if (region && RESTRICTED_REGIONS.test(region)) notes.push(`命中受限地区节点（${region}），建议让流式域名走美/日/新节点。`);
+	return { ok: true, ms, version, region, storage, ...(notes.length && { warning: notes.join("\n") }) };
+}
+
+/**
+ * 用草稿里的设置测试流式 Worker 是否连通、令牌是否正确，以及命中的边缘节点地区。
+ * @param {{values?:object}} body values 是草稿
+ * @returns {Promise<object>} { ok, ms, version, region, storage, warning } 或 { ok: false, error }
+ */
+async function streamTest({ values }) {
+	const args = draftArgs(values);
+	const stream = resolveStreamConfig(args);
+	if (!stream) return { ok: false, error: "请先填流式服务地址。" };
+	return probeStreamHealth({ url: stream.url, token: stream.token, policy: args.Policy, timeout: WAIT.stream });
+}
+
+/**
+ * 在用户自己的 Cloudflare 账号下一键部署流式 Worker，并自动写入并启用本地流式配置。
+ * Cloudflare API 令牌仅用于本次部署请求，不落盘、不回传前端。
+ * @param {{cfToken?:string,accountId?:string,scriptName?:string,values?:object}} body 参数
+ * @returns {Promise<object>} 部署结果（成功时含刷新后的 view，不含任何令牌明文）
+ */
+async function streamDeploy({ cfToken, accountId, scriptName, clearToken, values }) {
+	if (clearToken) {
+		saveCfToken("");
+		return { ok: true, view: buildView() };
+	}
+	const args = draftArgs(values);
+	const resolvedToken = String(cfToken ?? "").trim() || readCfToken();
+	const started = Date.now();
+	const deployed = await deployCloudflareWorker({
+		cfToken: resolvedToken,
+		accountId,
+		scriptName,
+		streamToken: (args.StreamToken ?? "").replace(/^Bearer\s+/i, ""),
+		policy: args.Policy ?? "",
+		timeout: WAIT.deploy,
+	});
+	if (!deployed.ok) return { ok: false, ms: Date.now() - started, error: deployed.error };
+
+	saveCfToken(resolvedToken);
+	const probe = await probeStreamHealth({ url: deployed.url, token: deployed.streamToken, policy: args.Policy, timeout: 6 });
+	saveSettings({ set: { ...(probe.ok && { EnableStream: "1" }), StreamURL: deployed.url, StreamToken: deployed.streamToken } });
+	const notes = [];
+	if (deployed.storage !== "durable-object") notes.push("已无状态部署（跨节点追问需开启 Durable Objects）。");
+	if (probe.ok && probe.warning) notes.push(probe.warning);
+	const view = buildView();
+	return {
+		ok: true,
+		tested: probe.ok,
+		enabled: view.values.EnableStream === "1",
+		url: deployed.url,
+		ms: Date.now() - started,
+		region: probe.ok ? probe.region : "",
+		storage: probe.ok ? probe.storage || deployed.storage : deployed.storage,
+		...(!probe.ok && { probeError: probe.error }),
+		...(notes.length && { warning: notes.join("\n") }),
+		view,
+	};
+}
+
 const ACTIONS = {
 	state: () => buildView(),
 	save,
@@ -286,6 +399,8 @@ const ACTIONS = {
 	models,
 	draw,
 	balance,
+	"stream-test": streamTest,
+	"stream-deploy": streamDeploy,
 	/** 清掉面板里保存的设置，改回用模块参数（自定义服务商没有模块参数可退，保留） */
 	reset: () => {
 		clearSettings({ keepCustom: true });

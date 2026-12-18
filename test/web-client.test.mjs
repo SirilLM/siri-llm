@@ -939,8 +939,8 @@ test("换页：草稿不会丢，标题和高亮的标签跟着变；只画当�
 	panel.type(panel.input("通用", "最多等待（秒）"), "90");
 	assert.equal(panel.page(), "设置");
 	assert.equal(panel.app.querySelector("h1").textContent, "设置");
-	assert.deepEqual(panel.titles(), ["通用", "维护", "关于"]);
-	assert.equal(panel.app.findAll(element => element.tagName === "SECTION").length, 3);
+	assert.deepEqual(panel.titles(), ["流式输出", "通用", "维护", "关于"]);
+	assert.equal(panel.app.findAll(element => element.tagName === "SECTION").length, 4);
 
 	panel.go("模型");
 	assert.equal(panel.page(), "模型");

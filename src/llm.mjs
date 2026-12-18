@@ -178,7 +178,19 @@ function geminiSchema(schema) {
 	return Object.fromEntries(Object.entries(schema).map(([key, value]) => [key, key === "type" && typeof value === "string" ? value.toUpperCase() : geminiSchema(value)]));
 }
 
-const geminiEndpoint = (baseURL, model) => `${apiRoot(baseURL).replace(/\/openai$/i, "")}/models/${encodeURIComponent(model.replace(/^models\//, ""))}:generateContent`;
+/** 服务端联网工具与画图工具不能同请求共存时，由模型自主触发联网搜索的轻量路由工具 */
+export const SEARCH_TOOL = {
+	name: "search_web",
+	description: "上网搜索最新或实时信息。当用户询问新闻、天气、日期事件、价格、汇率、赛事、近期动态，或任何超出你知识范围、需要联网核实的实时事实时调用，不要靠猜测回答。",
+	parameters: {
+		type: "object",
+		properties: { query: { type: "string", description: "用于联网搜索的关键词" } },
+		required: ["query"],
+	},
+};
+
+const geminiEndpoint = (baseURL, model, stream = false) =>
+	`${apiRoot(baseURL).replace(/\/openai$/i, "")}/models/${encodeURIComponent(model.replace(/^models\//, ""))}:${stream ? "streamGenerateContent?alt=sse" : "generateContent"}`;
 
 /**
  * Azure OpenAI 的接口地址：{资源地址}/openai/deployments/{部署名}{接口}?api-version=…
@@ -210,8 +222,8 @@ function setTools(body, tools, serverTools, shape) {
  * @param {{maxTokens?:number,tools?:{name:string,description:string,parameters:object}[],serverTools?:object[]}} [options] maxTokens 覆盖 cfg.maxTokens；tools 是可以让模型调用的工具；serverTools 是服务商自己执行的工具（如 DeepSeek 联网搜索），原样放进 tools
  * @returns {{url:string,headers:Record<string,string>,body:string}} 请求
  */
-export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens, tools, serverTools } = {}) {
-	const headers = requestHeaders(cfg, { "Content-Type": "application/json" });
+export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens, tools, serverTools, stream = false } = {}) {
+	const headers = requestHeaders(cfg, { "Content-Type": "application/json", ...(stream && { Accept: "text/event-stream" }) });
 	const finish = (url, body) => ({ url, headers, body: JSON.stringify({ ...body, ...cfg.body }) });
 	if (cfg.format === "anthropic") {
 		const body = {
@@ -219,6 +231,7 @@ export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens,
 			max_tokens: maxTokens || ANTHROPIC_DEFAULT_MAX_TOKENS,
 			system,
 			messages: messages.map(m => ({ role: m.role, content: modelParts(m.parts).map(anthropicBlock) })),
+			...(stream && { stream: true }),
 		};
 		setTools(body, tools, serverTools, t => ({ name: t.name, description: t.description, input_schema: t.parameters }));
 		return finish(endpoint(cfg.baseURL, "/messages"), body);
@@ -234,18 +247,18 @@ export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens,
 		if (tools?.length) geminiTools.push({ functionDeclarations: tools.map(t => ({ name: t.name, description: t.description, parameters: geminiSchema(t.parameters) })) });
 		if (serverTools?.length) geminiTools.push(...serverTools);
 		if (geminiTools.length > 0) body.tools = geminiTools;
-		return { url: geminiEndpoint(cfg.baseURL, cfg.model), headers, body: JSON.stringify({ ...body, ...restBody }) };
+		return { url: geminiEndpoint(cfg.baseURL, cfg.model, stream), headers, body: JSON.stringify({ ...body, ...restBody }) };
 	}
 	if (cfg.format === "responses") {
 		// store: false —— 不让服务商替你保存这次对话
-		const body = { model: cfg.model, stream: false, store: false, instructions: system, input: messages.map(m => ({ role: m.role, content: modelParts(m.parts).map(part => responsesPart(m.role, part)) })) };
+		const body = { model: cfg.model, stream: Boolean(stream), store: false, instructions: system, input: messages.map(m => ({ role: m.role, content: modelParts(m.parts).map(part => responsesPart(m.role, part)) })) };
 		if (maxTokens) body.max_output_tokens = maxTokens;
 		setTools(body, tools, serverTools, t => ({ type: "function", name: t.name, description: t.description, parameters: t.parameters }));
 		return finish(endpoint(cfg.baseURL, "/responses"), body);
 	}
 	const body = {
 		model: cfg.model,
-		stream: false,
+		stream: Boolean(stream),
 		messages: [{ role: "system", content: system }, ...messages.map(m => ({ role: m.role, content: openAIContent(m.parts) }))],
 	};
 	// 不默认限制长度：GPT-5 / o 系列等推理模型不接受 max_tokens，且会把额度花在思考上
@@ -282,7 +295,7 @@ export function notJsonError(status, body, contentType = "") {
  * @param {unknown} raw 原始参数
  * @returns {object} 参数对象，解析不了时为空对象
  */
-function toolArguments(raw) {
+export function toolArguments(raw) {
 	if (raw && typeof raw === "object") return raw;
 	try {
 		return JSON.parse(String(raw));

@@ -6,7 +6,9 @@
 	"type": "module",
 	"scripts": {
 		"build": "node build.mjs",
+		"build:worker": "node worker/build.mjs",
 		"dev": "node dev/panel-server.mjs",
+		"worker:dev": "node worker/node.mjs",
 		"test": "node --test \"test/*.test.mjs\""
 	},
 	"engines": {

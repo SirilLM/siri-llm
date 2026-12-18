@@ -18,6 +18,8 @@ export const PANEL_PATH = "/siri-llm/";
 
 /** 请求模型服务时带的 User-Agent（有些中转会拦截默认的 Surge UA） */
 export const USER_AGENT = "SiriLLM/1.0 (Surge)";
+/** 代理脚本与流式 Worker 之间的信封协议版本 */
+export const STREAM_PROTOCOL_VERSION = 1;
 
 const escapeHost = host => host.replaceAll(".", String.raw`\.`);
 const escapePath = path => path.replaceAll("/", String.raw`\/`);

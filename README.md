@@ -59,7 +59,7 @@ https://raw.githubusercontent.com/SirilLM/siri-llm/main/Siri.LLM.shadowrocket.sg
 
 Surge 和 Stash 的脚本默认一天更新一次，想马上用新版，在工具里手动更新。
 
-参数、画图、自定义服务商等见[使用说明](docs/USAGE.md)，自己构建见[开发说明](docs/DEVELOPMENT.md)。
+参数、画图、自定义服务商等见[使用说明](docs/USAGE.md)，可选的无服务器流式输出见[流式输出指南](docs/STREAMING.md)，自己构建见[开发说明](docs/DEVELOPMENT.md)。
 
 > 真机验证过：Surge 和 Loon 的文字回答，视觉智能；续聊和 Gemini 画图的写法由 [@Rabbit-Spec](https://github.com/Rabbit-Spec) 在 iOS 和 Mac 上测试过；Quantumult X 的远程重写导入由 [@macdaox](https://github.com/macdaox) 在真机上测试过。
 > Shadowrocket 没有官方的模块文档，写法依据官方更新日志和 [@lijedi](https://github.com/lijedi) 在真机上跑通的配置；[@find-deer-by-dust](https://github.com/find-deer-by-dust) 在 2.2.93、iOS 27.3 上实测，Siri 对话、写作工具、视觉智能、设置页账号名、画图、自定义提示词都被接管，DeepSeek 的余额和联网搜索正常。

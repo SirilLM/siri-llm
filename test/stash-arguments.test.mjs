@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ARGUMENTS } from "../src/arguments.mjs";
 import { parseArgument, resolveConfig } from "../src/config.mjs";
-import { renderStash } from "../src/module.mjs";
+import { IMAGE_ARGS, renderStash } from "../src/module.mjs";
 import { parseYaml } from "./yaml-subset.mjs";
 
 /**
@@ -14,7 +14,7 @@ const text = renderStash({ version: "1.2.3", date: "2026-11-05 03:12:00", script
 const doc = parseYaml(text);
 const declared = doc.arguments;
 const names = ARGUMENTS.map(({ name }) => name);
-const SWITCHES = ["EnableChat", "EnableCompose", "EnableVision", "EnableAccount", "WebSearch"];
+const SWITCHES = ["EnableStream", "EnableChat", "EnableCompose", "EnableVision", "EnableAccount", "WebSearch"];
 const SELECTS = ["Provider", "RelayFormat", "LogLevel"];
 const ALLOWED = {
 	input: ["type", "title", "description", "default", "required", "value-type", "min-length", "max-length", "minimum", "maximum"],
@@ -91,7 +91,7 @@ const references = template => [...template.matchAll(/\$\{args\.([A-Za-z][A-Za-z
 
 /** 每个脚本和磁贴的 argument：全是声明过的参数，用 |json，拼出来的是一个 JSON 对象；只要日志等级的图片脚本只带这一项 */
 const carriers = [
-	...doc.http.script.map(item => ({ label: item.name, item, names: item.name === "SiriLLM.image" ? ["LogLevel"] : names })),
+	...doc.http.script.map(item => ({ label: item.name, item, names: item.name === "SiriLLM.image" ? IMAGE_ARGS : names })),
 	...doc.tiles.map(item => ({ label: `磁贴 ${item.name}`, item, names })),
 ];
 

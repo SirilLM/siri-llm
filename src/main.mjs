@@ -1,10 +1,10 @@
 import { secondsLeft } from "./budget.mjs";
 import { BLANK_REFINEMENTS, composeSystem, splitCompose } from "./compose.mjs";
-import { defaultSystemPrompt, resolveConfig } from "./config.mjs";
+import { PROMPT_SEARCH, defaultSystemPrompt, resolveConfig } from "./config.mjs";
 import { FEATURE_NAMES, identifyFeature, isEnabled } from "./features.mjs";
 import { headerOf } from "./headers.mjs";
 import { IMAGE_TOOL, canEditImages, generateImage, publishImage, sourceImages } from "./image.mjs";
-import { callModel, imageRejected, toolsRejected } from "./llm.mjs";
+import { SEARCH_TOOL, callModel, imageRejected, toolsRejected } from "./llm.mjs";
 import { complete, log, setLogLevel } from "./log.mjs";
 import { notify } from "./notify.mjs";
 import { APP, FIX_HINT, PARAMS } from "./platform.mjs";
@@ -12,6 +12,7 @@ import { recallConversation, rememberConversation } from "./session.mjs";
 import { loadArgs } from "./settings.mjs";
 import { IMAGE_GONE, SIRI_VISION_MODEL_ID, buildComposeBody, buildSiriBody, buildSiriImageBody, deriveSummary, describeShape, detectRequest, newSessionId, parseSiriRequest, sessionIdOf, stripImages, userText } from "./siri.mjs";
 import { recordPass, recordRequest } from "./state.mjs";
+import { buildStreamEnvelope, buildStreamForward, canStream, hostOf } from "./stream.mjs";
 import { noVisionText, visionSummary } from "./vision.mjs";
 
 const SSE_HEADERS = { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" };
@@ -154,18 +155,6 @@ async function see(cfg, messages, started) {
 	}
 }
 
-/** 服务端联网工具与画图工具不能同请求共存时，由模型自主触发联网搜索的轻量路由工具 */
-const SEARCH_TOOL = {
-	name: "search_web",
-	description: "上网搜索最新或实时信息。当用户询问新闻、天气、日期事件、价格、汇率、赛事、近期动态，或任何超出你知识范围、需要联网核实的实时事实时调用，不要靠猜测回答。",
-	parameters: {
-		type: "object",
-		properties: { query: { type: "string", description: "用于联网搜索的关键词" } },
-		required: ["query"],
-	},
-};
-const PROMPT_SEARCH = "用户询问最新新闻、天气、价格、汇率、赛事等实时信息或不确定的事实时，调用 search_web 工具上网搜索。";
-
 /**
  * 处理一次问话：先问模型，如果模型要画图再去画；当联网与画图不能同请求共存时，由模型在首轮自主选择调用 generate_image 或 search_web，不做硬编码词表校验。
  * @param {object} cfg resolveConfig 的成功结果
@@ -214,13 +203,14 @@ async function converse(cfg, messages, started) {
  */
 function openSession(url, asked) {
 	const id = sessionIdOf(url);
-	if (!id) return { session: { id: newSessionId(), resumed: false }, messages: asked };
+	if (!id) return { session: { id: newSessionId(), resumed: false }, messages: asked, hasHistory: false };
 	// 请求里已经带着之前的回答，说明发来的就是完整的对话，不用再接
-	const before = asked.some(message => message.role === "assistant") ? [] : recallConversation(id);
+	const inline = asked.some(message => message.role === "assistant");
+	const before = inline ? [] : recallConversation(id);
 	const photos = before.flatMap(message => message.parts).filter(part => part.type === "image").length;
 	if (before.length) log.info(`追问：带上前文 ${before.length} 条，照片 ${photos} 张`);
-	else log.warn("追问：没找到这段对话的前文（已过期或没存下来），只按这一句回答");
-	return { session: { id, resumed: true }, messages: [...before, ...asked] };
+	else if (!inline) log.warn("追问：没找到这段对话的前文（已过期或没存下来），只按这一句回答");
+	return { session: { id, resumed: true }, messages: [...before, ...asked], hasHistory: inline || before.length > 0 };
 }
 
 /**
@@ -263,8 +253,15 @@ export async function run() {
 			recordPass(feature);
 			return finish({});
 		}
-		const { session, messages } = openSession(globalThis.$request?.url, request.messages);
+		const { session, messages, hasHistory } = openSession(globalThis.$request?.url, request.messages);
 		const cfg = resolveConfig(args);
+		const continueUrl = cfg.site || FALLBACK_SITE;
+		if (cfg.ok && canStream(cfg) && !(feature === "vision" && !cfg.vision)) {
+			const envelope = buildStreamEnvelope({ cfg, feature, mode, contentKey, messages, session, hasHistory, continueUrl });
+			recordRequest({ ok: true, kind: "text", feature, provider: cfg.provider, label: cfg.label, model: cfg.model, chars: 0, stream: true });
+			log.info(`流式转发 ${ACTION[feature]} ${cfg.label} ${cfg.model} -> ${hostOf(cfg.stream.url)}`);
+			return finish(buildStreamForward({ stream: cfg.stream, requestHeaders: globalThis.$request?.headers, envelope }));
+		}
 		const started = Date.now();
 		const outcome = cfg.ok ? await (mode === "compose" ? compose : feature === "vision" ? see : converse)(cfg, messages, started) : { ok: false, kind: "text", text: lines("还没配置好", `原因：${cfg.error}`, `处理：${FIX_HINT}`), error: cfg.error };
 		const ms = Date.now() - started;
@@ -279,7 +276,6 @@ export async function run() {
 			rememberConversation(session.id, [...talk, { role: "assistant", parts: assistantParts }]);
 		}
 
-		const continueUrl = cfg.site || FALLBACK_SITE;
 		const body = buildBody({ mode, feature, contentKey, outcome, messages, continueUrl, session });
 		finish({ response: { status: 200, headers: SSE_HEADERS, body } });
 	} catch (error) {

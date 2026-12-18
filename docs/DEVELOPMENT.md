@@ -7,7 +7,9 @@
 ```bash
 npm test                         # 全部测试（不会访问外网）
 npm run build                    # 打包脚本并生成五个工具的配置
+npm run build:worker             # 打包单文件 Cloudflare Worker（worker/dist/cloudflare-worker.js）
 npm run dev                      # 在电脑上预览设置面板
+npm run worker:dev               # 本地运行流式 Worker（127.0.0.1:8787）
 ```
 
 `npm run dev` 之后打开 <http://localhost:5191/>（需要 Node 22.2 以上）。它把浏览器的请求交给真正的 `src/web.mjs`，模型、画图、模型列表、余额由一个本地的假服务代答，所以「测试」「选择」「画一张试试」都有结果；数据只存在内存里。看手机上的效果，把浏览器窗口调成手机宽度即可。改了 `src/web-style.mjs` 里的样式或 `src/web-glass.mjs` 里的主题脚本，刷新页面就能看到，不用重启（改 `src/web-client.mjs` 要重启）。

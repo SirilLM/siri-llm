@@ -59,8 +59,8 @@ test("对话 / 账号信息 / 设置面板 / Surge 面板脚本的 argument 包�
 	}
 });
 
-test("图片脚本只拿到日志等级，不拿密钥", () => {
-	assert.equal(argumentOf("SiriLLM.image"), 'LogLevel="{{{LogLevel}}}"');
+test("图片脚本只拿到日志等级与流式转发参数，不拿模型密钥", () => {
+	assert.equal(argumentOf("SiriLLM.image"), 'LogLevel="{{{LogLevel}}}"&EnableStream="{{{EnableStream}}}"&StreamURL="{{{StreamURL}}}"&StreamToken="{{{StreamToken}}}"');
 });
 
 test("模块默认参数能被配置解析器正常处理：只缺密钥", () => {

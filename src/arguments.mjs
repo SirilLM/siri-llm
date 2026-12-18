@@ -49,6 +49,9 @@ export const ARGUMENTS = [
 	{ name: "MaxTokens", value: "", desc: ["[通用] 回答最多多少 token", "留空由服务商决定（Claude 默认 16000）。"] },
 	{ name: "Timeout", value: "60", desc: ["[通用] 最多等多少秒", "要等模型写完才会显示，画图更慢。", "范围 10 到 110，默认 60。"] },
 	{ name: "Policy", value: "", desc: ["[通用] 请求模型时走哪个策略", "留空按你的规则自动选。", "连不上时，填你的代理策略组名称。"] },
+	{ name: "EnableStream", value: "0", options: ON_OFF, desc: ["[流式] 启用流式输出", "    ├ 1: 通过自建 Worker 逐字输出（需填流式地址）", "    └ 0: 走本地非流式（默认）"] },
+	{ name: "StreamURL", value: "", desc: ["[流式] 流式服务地址", "自建 Worker 地址（如 https://xxx.workers.dev），留空走本地。"] },
+	{ name: "StreamToken", value: "", desc: ["[流式] 流式访问令牌", "可选，与 Worker STREAM_TOKEN 一致。"] },
 	{
 		name: "AccountText",
 		value: DEFAULT_ACCOUNT_TEXT,

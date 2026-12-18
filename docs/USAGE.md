@@ -98,6 +98,9 @@ security dump-trust-settings -d
 | `MaxTokens` | 回答最多多少 token，留空由服务商决定（Claude 默认 16000：它默认会先思考，思考也占这份额度，太小会把回答挤没） |
 | `Timeout` | 最多等多少秒，范围 10 到 110，默认 60。连接被对方断开（EOF、连接被重置之类）时，剩下的时间不少于 10 秒就重发一次；上游回 503（模型太忙）时，同样条件下隔 1 秒再发一次。超时和其他错误不重发 |
 | `Policy` | 请求模型时走哪个策略组，留空按规则自动选 |
+| `EnableStream` | 启用流式输出：默认 `0`（走本地非流式）；在设置面板一键部署或保存流式地址后自动测试，测试通过自动打开为 `1`，未通过保持关闭由你决定 |
+| `StreamURL` | 流式服务地址：填自己部署的 Edge Worker 地址（如 `https://xxx.workers.dev`），留空走本地非流式，见[流式输出指南](STREAMING.md) |
+| `StreamToken` | 流式服务令牌：部署 Worker 时设置的访问令牌（可选） |
 | `AccountText` | 设置页里账号名处显示的文字，见下文 |
 | `EnableChat`、`EnableCompose`、`EnableVision`、`EnableAccount` | 接管开关：Siri 对话、写作工具、视觉智能、设置页账号名。默认 `1`（打开），填 `0` 就原样交给千问，见[接管开关](#接管开关) |
 | `LogLevel` | 日志等级，默认 `WARN` |
@@ -383,7 +386,7 @@ iOS 的写作工具里的「撰写」也用千问。它和 Siri 发到同一个�
 
 ## 已知限制
 
-- **要等模型写完才会显示。** Surge 的脚本只能一次性返回整个响应，没有逐字出现的效果。写长文请用速度快的模型，并把 `Timeout` 调大。
+- **默认纯本地模式下要等模型写完才会显示。** Surge 等代理工具的脚本只能一次性返回整个响应；如果需要逐字流式出现，可按[流式输出指南](STREAMING.md)部署免费 Edge Worker（Cloudflare Workers / Vercel Edge / 本机 Node）并在设置面板「设置 → 流式输出」里填入地址启用（Quantumult X 暂不支持跨域改写转发，自动保持本地非流式）。写长文且未开流式时请用速度快的模型，并把 `Timeout` 调大。
 - **没有文件、紧急呼叫这些工具，联网搜索要自己打开。** Siri 请求里带的这几个工具声明会被忽略。联网搜索见[联网搜索](#联网搜索)；没打开或接口不支持时，问天气、新闻这类需要实时数据的问题，模型可能会编造答案。
 - **DeepSeek / Gemini 原生联网搜索与画图不能同请求混发，改由模型首轮双工具自动切换。** DeepSeek 关闭思考时，接口不让联网工具和画图这类客户端工具一起发（[@TFOjojo](https://github.com/TFOjojo) 用真实密钥试过，回 400）；打开思考可以一起发，但联网会变成耗时更长的「深度思考搜索」，续聊时还要把之前的思考内容传回去，模块默认不这样做，细节见[开发说明](DEVELOPMENT.md)。联网搜索本身由 [@find-deer-by-dust](https://github.com/find-deer-by-dust) 用真实密钥试过，正常。Responses 和 Claude 格式的联网搜索由 [@flipped0119](https://github.com/flipped0119) 在自己的中转上试过，正常。来源卡片的 Siri 事件名和字段来自 [@shine1973](https://github.com/shine1973) 的提交，没有对照千问的真实响应。
 - **真机上验证过文字回答**（iOS 27.3 的 Siri 能正常显示，Surge 和 Loon 都试过）。续聊和 Gemini 画图的写法由 [@Rabbit-Spec](https://github.com/Rabbit-Spec) 在 iOS 和 Mac 上测试过。画图和设置页账号名由 [@find-deer-by-dust](https://github.com/find-deer-by-dust) 在 Shadowrocket 上试过，正常。

@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 
 const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+const scriptBase = (process.env.SCRIPT_BASE ?? "").replace(/\/+$/, "");
+const workerUrl = /\/dist$/.test(scriptBase) ? `${scriptBase.slice(0, -5)}/worker/dist/cloudflare-worker.js` : "https://raw.githubusercontent.com/SirilLM/siri-llm/main/worker/dist/cloudflare-worker.js";
 
 /**
  * esbuild 打包选项。build.mjs 和测试共用，保证测试跑的就是最终发布的那份代码。
@@ -25,6 +27,6 @@ export const bundleOptions = {
 	legalComments: "none",
 	// 固定严格模式，产物不随上级目录里的 tsconfig 变
 	tsconfigRaw: { compilerOptions: { alwaysStrict: true } },
-	// 设置面板的「关于」里显示版本号（src/web-api.mjs 里读它）
-	define: { __SIRI_LLM_VERSION__: JSON.stringify(version) },
+	// 设置面板的「关于」里显示版本号，一键部署时使用配套的 Worker 脚本地址
+	define: { __SIRI_LLM_VERSION__: JSON.stringify(version), __SIRI_LLM_WORKER_URL__: JSON.stringify(workerUrl) },
 };

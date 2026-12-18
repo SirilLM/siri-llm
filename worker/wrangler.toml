@@ -1,0 +1,15 @@
+name = "siri-llm-stream"
+main = "cloudflare.mjs"
+compatibility_date = "2025-10-01"
+
+[durable_objects]
+bindings = [
+  { name = "STORE", class_name = "SiriStreamStore" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SiriStreamStore"]
+
+# 强烈建议设置访问令牌（通过 Dashboard 或 `wrangler secret put STREAM_TOKEN` 写入），
+# 并在手机设置面板的「流式输出 -> 访问令牌」里填入相同的值。
