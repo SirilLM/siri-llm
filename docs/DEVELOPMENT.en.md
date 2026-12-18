@@ -30,6 +30,9 @@ Directory:
 
 ```
 src/main.mjs          Chat script: parse Siri request → ask model → (generate image) → build Siri response
+src/actions.mjs       Siri action selection, event extraction, confirmation and device handoff
+src/action-settings.mjs  Action prompts and the command renderer shared by Siri and the panel
+src/search.mjs        Isolate screenshot extraction from web search tools
 src/account.mjs       Account-info script: build account name
 src/serve-image.mjs   Local image script: return stored image
 src/panel.mjs         Surge panel script
@@ -117,7 +120,7 @@ Script locations in the module are determined by the build-time environment vari
 
 - If not set: script-path is relative. Put `Siri.LLM.sgmodule` and the five `.js` files from `dist` in Surge's config directory at the same level. Only Surge supports this; other tools require URL scripts.
 
-The icon in configs is fixed to `ICON` in `src/module.mjs`, i.e. the repo's `icons/siri-llm.png` (Surge, Loon, Stash, and Shadowrocket have an icon field; Quantumult X does not). If the prefix does not end with `/dist`, or is not set, no icon is written.
+Remote script URLs include `?v=` followed by the package version. Local filenames stay unchanged. If `SCRIPT_BASE` ends in `/dist`, the icon URL uses `/icons/siri-llm.png` from the same repository.
 
 The five config files committed in the repo were built with `SCRIPT_BASE=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist`. After changing code and rebuilding, include the same `SCRIPT_BASE` before committing, otherwise configs fall back to relative paths and cannot be installed from raw links.
 
