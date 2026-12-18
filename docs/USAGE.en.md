@@ -90,6 +90,10 @@ These arguments can also be changed in the [settings panel](#settings-panel); it
 | `DeepSeekKey`, `DeepSeekModel` | DeepSeek API key and model name |
 | `RelayURL`, `RelayKey`, `RelayModel`, `RelayFormat` | General relay: URL, key, model name, and format (`openai`, `responses`, or `anthropic`) |
 | `ThinkingLevel` | Chat thinking intensity: leave empty for the built-in auto strategy; accepts model-specific levels or custom text (the settings panel dynamically switches between dropdown options and a free-text input per selected model) |
+| `SiriActions` | Enable [Siri device actions](#siri-device-actions) with `1`. Defaults to `0`. |
+| `CalendarPrompt`, `ScreenCalendarPrompt`, `ReminderPrompt`, `NotePrompt` | Instructions for extracting events, events from images, reminders and notes. |
+| `CalendarTemplate`, `ReminderTemplate`, `NoteTemplate` | Commands sent to Siri. Leave blank to use built-in templates. |
+| `XSearch`, `ReadURL` | With web search enabled, allow Grok to search X (default `0`) and DeepSeek to read links (default `1`). |
 | `WebSearch` | Web search: `0` (off) by default; set to `1` to enable. Supports built-in Grok / Claude / ChatGPT / Gemini / DeepSeek (`deepseek-flash`), plus Responses and Claude format relays/custom providers, for Siri conversation and Visual Intelligence; see [Web Search](#web-search) |
 | `ImageProvider`, `ImageModel`, `ImageThinkingLevel` | Image provider (`grok` / `openai` / `gemini` / `relay`; leave empty to disable image generation), model name, and image thinking intensity (leave empty for auto; Gemini Nano Banana defaults to `minimal`) |
 | `SystemPrompt` | System prompt; leave empty for the built-in one |
@@ -210,9 +214,22 @@ Under "Model → Image" in the settings panel, pick a relay or custom provider. 
 
 Not supported, and no need: Qwen itself cannot generate video. Captured answers contain only text, and `server_tools` in requests has only image, file, and browser types. The built-in prompt tells the model to answer normally: explain that video cannot be generated and provide a prompt that can be used with a video tool.
 
+## Siri Device Actions
+
+Turn on “Siri 系统操作” on the Model page and save. Use a model that supports tool calling. Reading a screenshot also requires image input. Siri can save records immediately.
+
+- Ask Siri to remind you to pick up tickets tomorrow at 9 am, or to save the previous answer as a note.
+- With a poster on screen, say “把屏幕上的活动添加到日历”. For multiple dates, say “把第二场添加到日历” to select the second event. If a preview appears, reply “确认” to confirm or “取消” to cancel in the same conversation.
+
+Each request creates at most one item. The script hands off a request only when Siri advertises `use_device_assistant` for that turn. An acknowledgment means Siri received the command. Check the record in the app before retrying, especially for long titles and venues.
+
+The Prompts page lets you edit extraction instructions and preview commands locally. Keep one `[reference]` placeholder. Calendar and reminder templates also require `{时间}`. Use `[在{地点}]` for an optional venue. Clearing a field restores its default.
+
 ## Web Search
 
 Off by default. Set `WebSearch` to `1`, or turn on "Web search" on the "Model" page in the settings panel, and Siri conversation, Visual Intelligence, and the panel's "Test connection" will search the web first when needed before answering.
+
+When web search is enabled for an OpenAI-compatible chat relay, search and screen event extraction use Responses. Leave search off for Chat Completions-only relays. The connection test shows search activity and links to sources when the provider returns them.
 
 - Supported configurations:
   - **OpenAI / Grok Responses format** (built-in ChatGPT, built-in Grok, relay set to `responses`, or a custom provider set to OpenAI Responses): automatically includes `{"type": "web_search"}`, and can be used together with image generation.
@@ -294,8 +311,8 @@ This uses Qwen's "Feedback & Complaints" page entry (`oauth2-open.qianwen.com/ga
 | Page | Content |
 | --- | --- |
 | Overview | Top: current provider, model, and status (key, balance, account name on settings page, image generation, last test), with "Test connection". Below: "Data" (success rate, requests, balance, average time), "Takeover status" (whether the four request types are on), "Recent requests" (last 8: feature, time, duration, characters, model; failures include reason; passed-through requests are marked "Passed through") |
-| Model | "Chat model": provider (built-in, custom, and last item "Add provider"), model, key; relays also show URL and format; custom providers also show name, format, URL, and collapsed advanced options, see [Custom Providers](#custom-providers). Tapping "Choose" next to the model fetches the provider's model list; search and tap to fill. "Thinking intensity": switches to a dropdown of levels for the selected model (levels come from the provider API or the built-in official table); unrecognized models show a free-text box; leave it empty for the built-in automatic strategy. "Web search": appears only when the provider or interface format supports it (Responses, Gemini native, Claude format, and DeepSeek); a switch, see [Web Search](#web-search). "Test connection": asks a short question and shows answer and duration using unsaved settings above, so you can try before saving. "Image generation": provider, model, thinking intensity (also switches by model); "Generate a test image" shows the result in the panel (same size/format checks as Siri) |
-| Prompts | Three prompts: Siri conversation, Writing Tools, Visual Intelligence. Collapsed, showing only "Built-in" or "Custom"; expand to view and edit. Choosing custom pre-fills the built-in content for editing; the Writing Tools output format requirement is appended automatically |
+| Model | "Chat model": provider (built-in, custom, and last item "Add provider"), model, key; relays also show URL and format; custom providers also show name, format, URL, and collapsed advanced options, see [Custom Providers](#custom-providers). Tapping "Choose" next to the model fetches the provider's model list; search and tap to fill. "Thinking intensity": switches to a dropdown of levels for the selected model (levels come from the provider API or the built-in official table); unrecognized models show a free-text box; leave it empty for the built-in automatic strategy. "Web search": appears only when the provider or interface format supports it (including relays that support Responses). See [Web Search](#web-search). "Test connection": asks a short question and shows answer and duration using unsaved settings above, so you can try before saving. "Image generation": provider, model, thinking intensity (also switches by model); "Generate a test image" shows the result in the panel (same size/format checks as Siri) |
+| Prompts | Siri conversation, Writing Tools, Visual Intelligence, device action prompts and command templates. Collapsed, showing only "Built-in" or "Custom"; expand to view and edit. Choosing custom pre-fills the built-in content for editing; the Writing Tools output format requirement is appended automatically |
 | Takeover | Four switches: Visual Intelligence, Writing Tools, Siri conversation, settings-page account name; each explains how it is identified, what it does, and what on/off means, see [Takeover Switches](#takeover-switches) |
 | Settings | "Appearance": theme (glass / minimal), with explanatory text below. "General": max wait, max answer length, request policy, account name format, log level. "Maintenance": clear statistics; restore module arguments (custom providers kept). "About": version, runtime location |
 

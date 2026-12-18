@@ -6,7 +6,7 @@
 #!loon_version=3.5.1(978)
 #!homepage=https://github.com/SirilLM/siri-llm
 #!icon=https://raw.githubusercontent.com/SirilLM/siri-llm/main/icons/siri-llm.png
-#!date=2026-12-18 00:23:36
+#!date=2026-12-18 18:24:19
 
 [Argument]
 Provider = select,"grok","claude","openai","gemini","deepseek","relay",tag=[对话] 现在用哪一家,desc=grok: Grok（xAI）；claude: Claude（Anthropic）；openai: ChatGPT（OpenAI）；gemini: Gemini（Google）；deepseek: DeepSeek；relay: 普通中转（OpenAI 兼容）；想换一家，只改这一项。
@@ -25,14 +25,24 @@ RelayKey = input,"",tag=[中转] 密钥,desc=自己搭的中转不需要密钥�
 RelayModel = input,"",tag=[中转] 模型名称,desc=按中转给的名称填写，必填。
 RelayFormat = select,"openai","responses","anthropic",tag=[中转] 接口格式,desc=openai: OpenAI Chat 格式（/chat/completions）；responses: OpenAI Responses 格式（/responses，支持 GPT 联网）；anthropic: Claude 格式（/messages，支持 Claude/Gemini 联网）；不确定就保持 openai。
 ThinkingLevel = input,"",tag=[对话] 思考强度,desc=留空按内置自动策略；支持模型对应的档位（如 minimal / low / medium / high / xhigh / max / none / off）或自定义值。
-WebSearch = select,"0","1",tag=[联网] 联网搜索,desc=1: Siri 对话和视觉智能先上网搜索再回答并附来源卡片；0: 不联网（默认）；支持内置 Grok / Claude / ChatGPT / Gemini / DeepSeek（deepseek-flash），以及 Responses / Claude 格式的中转与自定义服务商。
+WebSearch = select,"0","1",tag=[联网] 联网搜索,desc=1: Siri 对话和视觉智能按需联网并附来源卡片；0: 不联网（默认）；支持内置 Grok / Claude / ChatGPT / Gemini / DeepSeek（deepseek-flash），以及 Responses / Claude 格式的中转与自定义服务商。
+XSearch = select,"0","1",tag=[Grok] 搜索 X,desc=1: 联网时允许搜索 X；0: 仅搜索网页（默认）
+ReadURL = select,"1","0",tag=[DeepSeek] 阅读链接,desc=1: 联网时允许读取提问中的链接（默认）；0: 仅搜索网页
 ImageProvider = input,"",tag=[画图] 用哪一家画图,desc=grok；openai；gemini；relay: 用上面中转的地址和密钥；留空表示不画图。密钥用上面对应那一家的。对话模型需要支持工具调用。
 ImageEditURL = input,"",tag=[画图] 允许接收参考图的中转地址,desc=留空只自动识别官方接口。与绘图地址一致时，按 OpenAI JSON 格式发送参考图到 /images/edits。
 ImageModel = input,"",tag=[画图] 模型名称,desc=留空用默认。用 relay 画图时必填。
 ImageThinkingLevel = input,"",tag=[画图] 思考强度,desc=留空按内置自动策略（Nano Banana 默认 minimal）；支持模型对应档位或自定义值。
+SiriActions = select,"0","1",tag=[对话] Siri 系统操作,desc=1: 允许创建日程、提醒事项和备忘录；0: 关闭（默认）
 SystemPrompt = input,"",tag=[通用] 系统提示词,desc=留空用内置的。里面不要出现英文双引号。
 ComposePrompt = input,"",tag=[创作] 系统提示词,desc=写作工具里的「撰写」用。留空用内置的。里面不要出现英文双引号。输出格式的要求（正文加三条修改建议）会自动附在后面，不用写。
 VisionPrompt = input,"",tag=[视觉智能] 系统提示词,desc=相机识图用。留空用内置的。里面不要出现英文双引号。
+CalendarPrompt = input,"",tag=[系统操作] 日历提示词,desc=留空使用内置内容。可在设置面板的「提示词」页查看和编辑。
+ScreenCalendarPrompt = input,"",tag=[系统操作] 日历识屏提示词,desc=留空使用内置内容。可在设置面板的「提示词」页查看和编辑。
+ReminderPrompt = input,"",tag=[系统操作] 提醒事项提示词,desc=留空使用内置内容。可在设置面板的「提示词」页查看和编辑。
+NotePrompt = input,"",tag=[系统操作] 备忘录提示词,desc=留空使用内置内容。可在设置面板的「提示词」页查看和编辑。
+CalendarTemplate = input,"",tag=[系统操作] 日历指令,desc=留空使用内置内容。可在设置面板的「提示词」页查看和编辑。
+ReminderTemplate = input,"",tag=[系统操作] 提醒事项指令,desc=留空使用内置内容。可在设置面板的「提示词」页查看和编辑。
+NoteTemplate = input,"",tag=[系统操作] 备忘录指令,desc=留空使用内置内容。可在设置面板的「提示词」页查看和编辑。
 MaxTokens = input,"",tag=[通用] 回答最多多少 token,desc=留空由服务商决定（Claude 默认 16000）。
 Timeout = input,"60",tag=[通用] 最多等多少秒,desc=要等模型写完才会显示，画图更慢。范围 10 到 110，默认 60。
 Policy = input,"",tag=[通用] 请求模型时走哪个策略,desc=留空按你的规则自动选。连不上时，填你的代理策略组名称。
@@ -46,10 +56,10 @@ EnableAccount = select,"1","0",tag=[接管] 设置页里的账号名,desc=1: 显
 LogLevel = select,"WARN","OFF","ERROR","INFO","DEBUG","ALL",tag=[调试] 日志等级,desc=OFF: 关闭；ERROR: 只记录错误；WARN: 警告及以上（默认）；INFO: 信息及以上；DEBUG: 调试；ALL: 全部
 
 [Script]
-http-request ^https:\/\/prod-yabuli\.qianwen\.com\/v1\/sessions\/(?:[\w-]+\/)?responses(?:\?.*)?$ script-path=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist/SiriLLM.request.js, requires-body=true, timeout=120, tag=Siri 对话, argument={Provider,GrokKey,GrokModel,ClaudeKey,ClaudeModel,OpenAIKey,OpenAIModel,GeminiKey,GeminiModel,DeepSeekKey,DeepSeekModel,RelayURL,RelayKey,RelayModel,RelayFormat,ThinkingLevel,WebSearch,ImageProvider,ImageEditURL,ImageModel,ImageThinkingLevel,SystemPrompt,ComposePrompt,VisionPrompt,MaxTokens,Timeout,Policy,AccountText,ImageProtocol,ImageWait,EnableChat,EnableCompose,EnableVision,EnableAccount,LogLevel}
-http-request ^https:\/\/oauth2-open\.qianwen\.com\/gateway\/oauth2\/me(?:\?.*)?$ script-path=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist/SiriLLM.account.js, timeout=30, tag=账号名, argument={Provider,GrokKey,GrokModel,ClaudeKey,ClaudeModel,OpenAIKey,OpenAIModel,GeminiKey,GeminiModel,DeepSeekKey,DeepSeekModel,RelayURL,RelayKey,RelayModel,RelayFormat,ThinkingLevel,WebSearch,ImageProvider,ImageEditURL,ImageModel,ImageThinkingLevel,SystemPrompt,ComposePrompt,VisionPrompt,MaxTokens,Timeout,Policy,AccountText,ImageProtocol,ImageWait,EnableChat,EnableCompose,EnableVision,EnableAccount,LogLevel}
-http-request ^https:\/\/yabuli-sh-prod\.oss-cn-shanghai\.aliyuncs\.com\/yabuli\/image-generation\/prod\/final\/siri-llm\/[0-9a-f]+\.(?:png|jpg|webp)(?:\?.*)?$ script-path=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist/SiriLLM.image.js, binary-body-mode=true, timeout=30, tag=本地图片, argument={LogLevel}
-http-request ^https:\/\/oauth2-open\.qianwen\.com(?:\/gateway\/oauth\/banned(?:\?.*)?|\/siri-llm\/.*)$ script-path=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist/SiriLLM.web.js, requires-body=true, timeout=70, tag=设置面板, argument={Provider,GrokKey,GrokModel,ClaudeKey,ClaudeModel,OpenAIKey,OpenAIModel,GeminiKey,GeminiModel,DeepSeekKey,DeepSeekModel,RelayURL,RelayKey,RelayModel,RelayFormat,ThinkingLevel,WebSearch,ImageProvider,ImageEditURL,ImageModel,ImageThinkingLevel,SystemPrompt,ComposePrompt,VisionPrompt,MaxTokens,Timeout,Policy,AccountText,ImageProtocol,ImageWait,EnableChat,EnableCompose,EnableVision,EnableAccount,LogLevel}
+http-request ^https:\/\/prod-yabuli\.qianwen\.com\/v1\/sessions\/(?:[\w-]+\/)?responses(?:\?.*)?$ script-path=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist/SiriLLM.request.js?v=1.7.0, requires-body=true, timeout=120, tag=Siri 对话, argument={Provider,GrokKey,GrokModel,ClaudeKey,ClaudeModel,OpenAIKey,OpenAIModel,GeminiKey,GeminiModel,DeepSeekKey,DeepSeekModel,RelayURL,RelayKey,RelayModel,RelayFormat,ThinkingLevel,WebSearch,XSearch,ReadURL,ImageProvider,ImageEditURL,ImageModel,ImageThinkingLevel,SiriActions,SystemPrompt,ComposePrompt,VisionPrompt,CalendarPrompt,ScreenCalendarPrompt,ReminderPrompt,NotePrompt,CalendarTemplate,ReminderTemplate,NoteTemplate,MaxTokens,Timeout,Policy,AccountText,ImageProtocol,ImageWait,EnableChat,EnableCompose,EnableVision,EnableAccount,LogLevel}
+http-request ^https:\/\/oauth2-open\.qianwen\.com\/gateway\/oauth2\/me(?:\?.*)?$ script-path=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist/SiriLLM.account.js?v=1.7.0, timeout=30, tag=账号名, argument={Provider,GrokKey,GrokModel,ClaudeKey,ClaudeModel,OpenAIKey,OpenAIModel,GeminiKey,GeminiModel,DeepSeekKey,DeepSeekModel,RelayURL,RelayKey,RelayModel,RelayFormat,ThinkingLevel,WebSearch,XSearch,ReadURL,ImageProvider,ImageEditURL,ImageModel,ImageThinkingLevel,SiriActions,SystemPrompt,ComposePrompt,VisionPrompt,CalendarPrompt,ScreenCalendarPrompt,ReminderPrompt,NotePrompt,CalendarTemplate,ReminderTemplate,NoteTemplate,MaxTokens,Timeout,Policy,AccountText,ImageProtocol,ImageWait,EnableChat,EnableCompose,EnableVision,EnableAccount,LogLevel}
+http-request ^https:\/\/yabuli-sh-prod\.oss-cn-shanghai\.aliyuncs\.com\/yabuli\/image-generation\/prod\/final\/siri-llm\/[0-9a-f]+\.(?:png|jpg|webp)(?:\?.*)?$ script-path=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist/SiriLLM.image.js?v=1.7.0, binary-body-mode=true, timeout=30, tag=本地图片, argument={LogLevel}
+http-request ^https:\/\/oauth2-open\.qianwen\.com(?:\/gateway\/oauth\/banned(?:\?.*)?|\/siri-llm\/.*)$ script-path=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist/SiriLLM.web.js?v=1.7.0, requires-body=true, timeout=70, tag=设置面板, argument={Provider,GrokKey,GrokModel,ClaudeKey,ClaudeModel,OpenAIKey,OpenAIModel,GeminiKey,GeminiModel,DeepSeekKey,DeepSeekModel,RelayURL,RelayKey,RelayModel,RelayFormat,ThinkingLevel,WebSearch,XSearch,ReadURL,ImageProvider,ImageEditURL,ImageModel,ImageThinkingLevel,SiriActions,SystemPrompt,ComposePrompt,VisionPrompt,CalendarPrompt,ScreenCalendarPrompt,ReminderPrompt,NotePrompt,CalendarTemplate,ReminderTemplate,NoteTemplate,MaxTokens,Timeout,Policy,AccountText,ImageProtocol,ImageWait,EnableChat,EnableCompose,EnableVision,EnableAccount,LogLevel}
 
 [MitM]
 hostname = prod-yabuli.qianwen.com, oauth2-open.qianwen.com, yabuli-sh-prod.oss-cn-shanghai.aliyuncs.com

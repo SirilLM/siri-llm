@@ -593,10 +593,10 @@ test("测试绘图：交出草稿和描述，显示图片（data 地址）、格
 
 // ---------- 提示词页 ----------
 
-test("提示词：三份提示词折叠着，只显示「使用内置」还是「自定义」；点开才看到内容；点标题或按回车 / 空格展开收起", async () => {
+test("提示词：提示词和指令折叠着，只显示「使用内置」还是「自定义」；点开才看到内容；点标题或按回车 / 空格展开收起", async () => {
 	const panel = await openPanel({ args: { ...GROK, ComposePrompt: "模块里的创作提示词" } });
 	panel.go("提示词");
-	assert.deepEqual(panel.titles(), ["Siri 对话提示词", "写作工具提示词", "视觉智能提示词"]);
+	assert.deepEqual(panel.titles(), ["Siri 对话提示词", "写作工具提示词", "视觉智能提示词", "日历提示词", "日历识屏提示词", "提醒事项提示词", "备忘录提示词", "日历指令", "提醒事项指令", "备忘录指令"]);
 	const summary = title => [panel.section(title).querySelector(".hint").textContent, panel.section(title).querySelector(".badge").textContent, panel.section(title).querySelector(".card-head").getAttribute("aria-expanded")];
 	assert.deepEqual(summary("Siri 对话提示词"), ["使用内置", "内置", "false"]);
 	assert.deepEqual(summary("写作工具提示词"), ["自定义 · 9 字", "自定义", "false"], "模块参数里填了，就是自定义");
@@ -788,7 +788,7 @@ test("接管：点开关只改草稿（栏里多一项）；再点回去就不�
 	assert.deepEqual(panel.pill(), { text: "部分已关闭", tone: "warn" });
 });
 
-test("联网搜索：内置 Grok / OpenAI / Gemini / DeepSeek 分别显示对应提示与互斥关系；OpenAI Chat 中转不显示", async () => {
+test("联网搜索：内置 Grok / OpenAI / Gemini / DeepSeek 分别显示对应提示与互斥关系；OpenAI Chat 中转提示 Responses 要求", async () => {
 	const grok = await openPanel({ args: { ...GROK, ImageProvider: "grok" } });
 	grok.go("模型");
 	assert.ok(grok.titles().includes("联网搜索"), "内置 Grok 走 Responses 显示联网搜索");
@@ -824,14 +824,14 @@ test("联网搜索：内置 Grok / OpenAI / Gemini / DeepSeek 分别显示对应
 	assert.deepEqual(panel.activeNote("联网搜索"), ["打开：与画图自动切换（画图或改图时暂停联网）。"]);
 
 	panel.choose(panel.select("对话模型", "服务商"), "relay");
-	assert.ok(!panel.titles().includes("联网搜索"), "切到默认 OpenAI Chat 中转时没有联网搜索");
+	assert.match(panel.section("联网搜索").querySelector(".hint").textContent, /Responses/);
 	assert.ok(!panel.section("绘图").querySelector(".foot").textContent.includes("联网搜索"), "当前不支持联网搜索时不提它");
 });
 
 test("联网搜索：中转切到 Responses / Claude 时显示卡片，Responses 可与画图共存、Claude 格式下的 Gemini 与画图互斥", async () => {
 	const panel = await openPanel({ args: { Provider: "relay", RelayURL: "https://example.com/v1", RelayModel: "gpt-6.2-sol", RelayFormat: "openai", ImageProvider: "relay", ImageModel: "gpt-image-2" } });
 	panel.go("模型");
-	assert.ok(!panel.titles().includes("联网搜索"), "OpenAI Chat 格式不显示联网搜索");
+	assert.equal(panel.isOn("联网搜索"), false);
 
 	panel.button("Responses").click();
 	assert.ok(panel.titles().includes("联网搜索"), "切到 Responses 显示联网搜索");
@@ -945,7 +945,7 @@ test("换页：草稿不会丢，标题和高亮的标签跟着变；只画当�
 	panel.go("模型");
 	assert.equal(panel.page(), "模型");
 	assert.equal(panel.app.querySelector("h1").textContent, "模型");
-	assert.deepEqual(panel.titles(), ["对话模型", "联网搜索", "测试连接", "绘图"]);
+	assert.deepEqual(panel.titles(), ["对话模型", "联网搜索", "Siri 系统操作", "测试连接", "绘图"]);
 	assert.equal(panel.barCount(), "1 项未保存", "草稿还在");
 	assert.equal(panel.tabNames().length, 5);
 
@@ -1322,4 +1322,51 @@ test("异步绘图：面板切换协议、只提交、手动取回", async t => 
 	await panel.settle();
 	assert.equal(panel.section("绘图").querySelector("img").attrs.src, "data:image/png;base64," + bytesToBase64(png));
 	assert.deepEqual(up.requests.map(r => r.url), ["/v1/images/generations/async", "/v1/images/tasks/draw1"]);
+});
+
+test("系统操作提示词和指令独立保存，实时预览可选段和校验错误，切回内置恢复默认", async () => {
+	const panel = await openPanel({ args: GROK });
+	panel.go("提示词");
+	const title = "日历指令";
+	for (const label of ["日历识屏提示词", title]) {
+		panel.expand(label);
+		panel.cardButton(label, "自定义").click();
+	}
+	panel.type(panel.area("日历识屏提示词"), "使用场馆原名");
+	const preview = () => panel.section(title).querySelector(".preview").textContent;
+	const input = panel.area(title);
+	const builtin = input.value;
+	const count = panel.calls.length;
+	panel.type(input, "添加{时间}");
+	assert.match(preview(), /请保留 \[reference\]/);
+	const custom = "安排{时间}[于{地点}]的[reference]";
+	panel.type(input, custom);
+	assert.equal(panel.area(title), input);
+	assert.match(preview(), /安排2027年1月3日下午3点于市图书馆的读书会/);
+	assert.match(preview(), /安排2027年1月3日下午3点的读书会/);
+	assert.equal(panel.calls.length, count);
+	panel.button("保存").click();
+	await panel.settle();
+	assert.deepEqual(readSettings(), { CalendarTemplate: custom, ScreenCalendarPrompt: "使用场馆原名" });
+	panel.cardButton(title, "内置").click();
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(panel.area(title).value, builtin);
+	assert.deepEqual(readSettings(), { CalendarTemplate: "", ScreenCalendarPrompt: "使用场馆原名" });
+});
+
+test("测试连接显示实际联网状态和可点击的结构化来源", async t => {
+	const up = await startFakeProvider({ chat: () => ({ body: { output: [
+		{ type: "web_search_call", status: "completed" },
+		{ type: "message", content: [{ type: "output_text", text: "天气晴朗", annotations: [{ type: "url_citation", title: "预报", url: "https://example.org/weather" }] }] },
+	] } }) });
+	t.after(() => up.close());
+	const panel = await openPanel({ args: { ...RELAY, RelayURL: up.url, WebSearch: "1" } });
+	panel.button("测试连接").click();
+	await panel.settle();
+	const result = panel.hero().querySelector(".result");
+	assert.match(result.querySelector(".meta").textContent, /已联网/);
+	const link = result.querySelector("a");
+	assert.equal(link.textContent, "预报");
+	assert.equal(link.getAttribute("href"), "https://example.org/weather");
 });

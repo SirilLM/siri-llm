@@ -30,6 +30,9 @@ E2E_PROVIDER=deepseek E2E_KEY=你的密钥 E2E_WEB_SEARCH=1 node e2e.mjs "今天
 
 ```
 src/main.mjs         对话脚本：解析 Siri 请求 → 问模型 → （画图）→ 生成 Siri 响应
+src/actions.mjs      判断操作意图、识屏选场、确认预览、构造设备指令
+src/action-settings.mjs  系统操作提示词和面板预览共用的指令渲染函数
+src/search.mjs       识屏提取日程时隔离联网工具
 src/account.mjs      账号信息脚本：生成账号名
 src/serve-image.mjs  本地图片脚本：返回存好的图片
 src/panel.mjs        Surge 面板脚本
@@ -117,7 +120,7 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 
 - 没设：script-path 是相对路径。把 `Siri.LLM.sgmodule` 和 `dist` 里的五个 `.js` 文件放进 Surge 的配置目录（同一层）。只有 Surge 能这样用，其余工具的脚本必须是网址。
 
-配置里的图标固定用 `src/module.mjs` 里的 `ICON`，也就是仓库的 `icons/siri-llm.png`（Surge、Loon、Stash、Shadowrocket 有图标字段，Quantumult X 没有）。前缀不以 `/dist` 结尾、或没设，就不写图标。
+远程脚本地址带有 `?v=` 和 `package.json` 中的版本号，本地脚本仍用文件名。当 `SCRIPT_BASE` 以 `/dist` 结尾时，图标取自同一仓库的 `/icons/siri-llm.png`。
 
 仓库里提交的五个配置文件是用 `SCRIPT_BASE=https://raw.githubusercontent.com/SirilLM/siri-llm/main/dist` 构建的。改了代码重新构建、提交前要带上同样的 `SCRIPT_BASE`，否则配置会退回相对路径，从 raw 链接就装不了了。
 

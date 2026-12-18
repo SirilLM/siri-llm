@@ -488,6 +488,7 @@ test("extractAnnotations / parseResponse：各家格式的网址引用统一成 
 	// DeepSeek 的响应前面可能有保活用的空行
 	assert.deepEqual(parseResponse(200, `\n\n${chat}`), {
 		text: "DeepSeek V4.1 支持原生搜索。",
+		searched: true,
 		toolCalls: [],
 		annotations: [
 			{ type: "url_citation", url_citation: { index: 0, title: "DeepSeek 文档", url: "https://api-docs.deepseek.com/a" } },

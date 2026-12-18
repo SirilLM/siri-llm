@@ -185,6 +185,8 @@ const E = {
 	sessionCreated: "session.created",
 	responseCreated: "session.response.created",
 	choiceAdded: "session.response.choices[].added",
+	argsDelta: "session.response.choices[].items[].function_call.arguments.delta",
+	argsDone: "session.response.choices[].items[].function_call.arguments.done",
 	itemAdded: "session.response.choices[].items[].added",
 	contentAdded: "session.response.choices[].items[].message.content[].added",
 	delta: "session.response.choices[].items[].message.content[].text.value.delta",
@@ -225,17 +227,18 @@ const messageItem = content => ({ type: "message", message: { role: "assistant",
  * @returns {string} sess_ 加 UUID
  */
 export const newSessionId = (uuid = randomUUID) => `sess_${uuid()}`;
+export const newChoiceId = (uuid = randomUUID) => `choice_${uuid()}`;
 
 /**
  * 所有响应共用的外壳：开头的会话 / 响应 / choice 三个事件，和结尾的 completed / done 三个事件。
  * 追问是在已有的会话里再发一次响应：会话早就建好了，开头不再发 session.created。
- * @param {{continueUrl:string,now:()=>number,uuid:()=>string,session?:{id:string,resumed:boolean}}} options 继续对话的网址，可注入的时间 / ID 函数，以及会话（不给就新建一个）
- * @returns {{opening:()=>string,closing:(output:object[],model:string)=>string}} 开头和结尾的 SSE 文本
+ * @param {{continueUrl:string,now:()=>number,uuid:()=>string,session?:{id:string,resumed:boolean,choiceId?:string}}} options 继续对话的网址，可注入的时间 / ID 函数，以及会话（不给就新建一个）
+ * @returns {{choiceId:string,opening:(includeChoice?:boolean)=>string,closing:(output:object[],model:string)=>string}} 开头和结尾的 SSE 文本
  */
 function envelope({ continueUrl, now, uuid, session }) {
 	const sessionId = session?.id ?? newSessionId(uuid);
 	const responseId = `resp_${uuid().replaceAll("-", "")}`;
-	const choiceId = `choice_${uuid()}`;
+	const choiceId = session?.choiceId ?? newChoiceId(uuid);
 	const createdAt = now();
 	const created = () =>
 		frame(E.sessionCreated, {
@@ -247,10 +250,11 @@ function envelope({ continueUrl, now, uuid, session }) {
 			object: "session",
 		});
 	return {
-		opening: () =>
+		choiceId,
+		opening: (includeChoice = true) =>
 			(session?.resumed ? "" : created()) +
 			frame(E.responseCreated, { notices: [], session_id: sessionId, created_at: createdAt, model: SIRI_MODEL_ID, id: responseId, choices: [], object: "session.response" }) +
-			frame(E.choiceAdded, { index: 0, choice: { output: [], id: choiceId, continue_url: continueUrl, status: "incomplete" } }),
+			(includeChoice ? frame(E.choiceAdded, { index: 0, choice: { output: [], id: choiceId, continue_url: continueUrl, status: "incomplete" } }) : ""),
 		closing: (output, model) => {
 			const completed = { output, moderation: [], id: choiceId, continue_url: continueUrl, status: "completed" };
 			return (
@@ -262,11 +266,27 @@ function envelope({ continueUrl, now, uuid, session }) {
 	};
 }
 
+/** 设备操作的 SSE 直接从 response.created 进入 items[].added，参数在后续事件中补齐。 */
+export function buildDeviceCall({ command, session, continueUrl }) {
+	const shell = envelope({ session, continueUrl, now: () => Math.floor(Date.now() / 1000), uuid: randomUUID });
+	const id = randomUUID();
+	const args = JSON.stringify(command);
+	const item = value => ({ type: "function_call", function_call: { name: "use_device_assistant", arguments: value, id } });
+	const index = { item_index: 0, choice_index: 0 };
+	const body = shell.opening(false)
+		+ frame(E.itemAdded, { choice_index: 0, item: item(""), index: 0 })
+		+ frame(E.argsDelta, { ...index, delta: args })
+		+ frame(E.argsDone, { ...index, arguments: args })
+		+ frame(E.itemDone, { choice_index: 0, item: item(args), index: 0 })
+		+ shell.closing([item(args)], SIRI_MODEL_ID);
+	return { body, id, choiceId: shell.choiceId };
+}
+
 /**
  * 创建一次文字回答的事件生成器。
  * 正文以「JSON 文本的片段」形式流出：全部 delta 拼起来是 {"content":"…","suggestions":["","",""],"summary":"…"}。
  * 写作工具要的是 {"body":"…","refinements":[…]}：用 contentKey 换掉放正文的键，用 rest 换掉正文之后的其余成员。
- * @param {{continueUrl:string,summary?:string,contentKey?:string,rest?:string,model?:string,session?:{id:string,resumed:boolean},annotations?:object[],now?:()=>number,uuid?:()=>string}} options 参数；
+ * @param {{continueUrl:string,summary?:string,contentKey?:string,rest?:string,model?:string,session?:{id:string,resumed:boolean,choiceId?:string},annotations?:object[],now?:()=>number,uuid?:()=>string}} options 参数；
  *   contentKey 是放正文的键（默认 content）；rest 是正文之后的 JSON 成员，以逗号开头（默认是 suggestions 和 summary）；model 是响应结束时的 model 字段（默认 qwenapp-apple-tqa，视觉智能是 qwenapp-apple-vqa-siri）；
  *   session 是这条响应所属的会话（id 是会话号，resumed 为真表示追问、不再发 session.created；不给就新建一个会话）；annotations 是联网引用卡片数组；now/uuid 供测试注入
  * @returns {{start:()=>string,delta:(text:string)=>string,finish:()=>string}} 每个方法返回要写出的 SSE 文本
@@ -314,17 +334,17 @@ export function createSiriResponse({ continueUrl, summary, contentKey = "content
 
 /**
  * 一次性生成完整的文字响应体（Surge 的脚本只能一次返回整个响应，不能边生成边发）。
- * @param {{text:string,continueUrl:string,summary:string,model?:string,session?:{id:string,resumed:boolean},annotations?:object[],chunkSize?:number}} options 回答文本等参数
+ * @param {{text:string,continueUrl:string,summary:string,model?:string,contentKey?:string,session?:{id:string,resumed:boolean,choiceId?:string},annotations?:object[],chunkSize?:number}} options 回答文本等参数
  * @returns {string} 完整的 SSE 文本
  */
-export function buildSiriBody({ text: answer, continueUrl, summary, model, session, annotations, chunkSize = 40 }) {
-	const siri = createSiriResponse({ continueUrl, summary, model, session, annotations });
+export function buildSiriBody({ text: answer, continueUrl, summary, model, contentKey, session, annotations, chunkSize = 40 }) {
+	const siri = createSiriResponse({ continueUrl, summary, model, contentKey, session, annotations });
 	return siri.start() + splitText(answer, chunkSize).map(chunk => siri.delta(chunk)).join("") + siri.finish();
 }
 
 /**
  * 生成写作工具（撰写）的响应体：事件和文字回答完全一样，只是 JSON 是 {"body":"正文","refinements":["建议","建议","建议"]}。
- * @param {{text:string,refinements:string[],continueUrl:string,contentKey?:string,session?:{id:string,resumed:boolean},chunkSize?:number}} options
+ * @param {{text:string,refinements:string[],continueUrl:string,contentKey?:string,session?:{id:string,resumed:boolean,choiceId?:string},chunkSize?:number}} options
  *   text 是正文；refinements 是修改建议（恰好三条）；contentKey 是请求要求的放正文的键（默认 body）
  * @returns {string} 完整的 SSE 文本
  */
@@ -337,7 +357,7 @@ export function buildComposeBody({ text: body, refinements, continueUrl, content
 /**
  * 生成画图响应体：第一个 item 是 image_generator_call（排队 → 生成 → 完成的一串事件），
  * 第二个 item 是 assistant 消息，里面先是图片，再是一段文字说明。
- * @param {{url:string,width:number,height:number,prompt:string,caption:string,summary:string,continueUrl:string,session?:{id:string,resumed:boolean},now?:()=>number,uuid?:()=>string}} options
+ * @param {{url:string,width:number,height:number,prompt:string,caption:string,summary:string,continueUrl:string,session?:{id:string,resumed:boolean,choiceId?:string},now?:()=>number,uuid?:()=>string}} options
  *   url 是图片地址；prompt 是画图用的描述；caption 是显示在图片下面的文字
  * @returns {string} 完整的 SSE 文本
  */

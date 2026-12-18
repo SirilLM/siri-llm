@@ -66,13 +66,17 @@ export function recallConversation(id, now = Date.now()) {
  * @param {string} id 会话号
  * @param {{role:string,parts:object[]}[]} messages 到这次回答为止的全部消息
  * @param {number} [now] 现在的时间（毫秒），供测试注入
+ * @param {{id:string,choiceId:string,started:number,confirmation:string}} [pending] 等待设备回执的操作
  * @returns {boolean} 是否存成功
  */
-export function rememberConversation(id, messages, now = Date.now()) {
+export function rememberConversation(id, messages, now = Date.now(), pending) {
 	try {
 		const kept = fit(messages);
-		const others = Object.entries(readSessions()).filter(([key, entry]) => key !== id && now - entry?.t < KEEP_MS && Array.isArray(entry.messages));
-		if (kept.length) others.push([id, { t: now, messages: kept }]);
+		const sessions = readSessions();
+		const waiting = (sessions[id]?.waiting ?? []).filter(call => now - call.started < KEEP_MS);
+		if (pending) waiting.push(pending);
+		const others = Object.entries(sessions).filter(([key, entry]) => key !== id && now - entry?.t < KEEP_MS && Array.isArray(entry.messages));
+		if (kept.length || waiting.length) others.push([id, { t: now, messages: kept, waiting: waiting.length ? waiting : undefined }]);
 		const entries = others.slice(-KEEP_SESSIONS);
 		try {
 			save(thinPhotos(entries, KEEP_PHOTO_CHARS));
@@ -80,9 +84,33 @@ export function rememberConversation(id, messages, now = Date.now()) {
 			// 带着照片存不进去：只存文字，追问时至少还有文字前文
 			save(thinPhotos(entries, 0));
 		}
-		return true;
+		return kept.length > 0 || !!pending;
 	} catch (error) {
 		log.warn(`没能存下这段对话，追问时模型会看不到前文：${error?.message ?? error}`);
 		return false;
 	}
+}
+
+/** 只有同一个会话、choice 和调用 ID 的回执才能确认操作。处理完用结果替换等待状态。 */
+export function finishAction(id, choiceId, outputs) {
+	const sessions = readSessions();
+	const entry = sessions[id];
+	const pending = entry?.waiting?.find(call => call.choiceId === choiceId);
+	if (!pending || Date.now() - pending.started >= KEEP_MS) return null;
+	const receipt = outputs.find(item => item?.id === pending.id);
+	if (!receipt) return null;
+	const ok = receipt.output === "done";
+	const text = ok ? pending.confirmation : "Siri 未确认完成，请检查设备上的记录。";
+	const ms = Date.now() - pending.started;
+	// 晚到的回执只消费对应调用，保留后续对话的最后一条预览。
+	if (entry.waiting.at(-1) === pending && entry.messages.at(-1)?.role === "user") {
+		entry.messages = fit([...entry.messages, { role: "assistant", parts: [{ type: "text", text }] }]);
+	}
+	entry.waiting = entry.waiting.filter(call => call !== pending);
+	try {
+		save(Object.entries(sessions));
+	} catch {
+		return { ok: false, text: "无法保存回执状态，请在设备上核对记录。", ms };
+	}
+	return { ok, text, ms };
 }

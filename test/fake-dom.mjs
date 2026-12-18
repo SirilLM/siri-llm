@@ -1,3 +1,4 @@
+import { renderTemplate } from "../src/action-settings.mjs";
 import vm from "node:vm";
 
 /**
@@ -171,7 +172,7 @@ export function createDocument() {
  */
 export function runClient(client, { token, app, document, fetch, globals }) {
 	const source = typeof client === "function" ? client.toString() : client;
-	runPage(`(${source})(${JSON.stringify({ token, app })});`, { document, fetch, globals });
+	runPage(`(${source})(${JSON.stringify({ token, app })},${renderTemplate.toString()});`, { document, fetch, globals });
 }
 
 /**

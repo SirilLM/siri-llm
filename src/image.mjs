@@ -2,7 +2,7 @@ import { secondsLeft } from "./budget.mjs";
 import { base64ToBytes, bytesToBase64, describeImage, randomHex } from "./bytes.mjs";
 import { IMAGE_HOST, IMAGE_PATH, USER_AGENT } from "./constants.mjs";
 import { headerOf } from "./headers.mjs";
-import { UpstreamError, apiRoot, endpoint, errorMessage, failureText, fetchWithRetry, mergeHeaders, notJsonError } from "./llm.mjs";
+import { UpstreamError, apiRoot, endpoint, errorMessage, fetchWithRetry, mergeHeaders, networkFailure, notJsonError } from "./llm.mjs";
 import { CHUNK_CHARS, MAX_CHUNKS, loadImage, saveImage } from "./state.mjs";
 import { GEMINI_ROOT, isGeminiURL, isOpenAIURL, isXAIURL } from "./urls.mjs";
 
@@ -167,11 +167,12 @@ export function parseImageResponse(status, body, contentType) {
  * @throws {UpstreamError} 下载失败时
  */
 async function downloadImage(url, { timeout, policy }) {
+	const started = Date.now();
 	let response;
 	try {
 		response = await fetchWithRetry({ url, method: "GET", headers: { Accept: "image/*", "User-Agent": USER_AGENT }, timeout, "binary-mode": true, ...(policy && { policy }) });
 	} catch (error) {
-		throw new UpstreamError(`下载图片失败：${failureText(error)}`);
+		throw new UpstreamError(`下载图片失败：${networkFailure(error, "图片下载", started, timeout)}`);
 	}
 	if (response.status < 200 || response.status >= 300) throw new UpstreamError(`下载图片失败：HTTP ${response.status}`, response.status);
 	const data = response.bodyBytes ?? response.body;
@@ -189,11 +190,12 @@ async function downloadImage(url, { timeout, policy }) {
  */
 async function requestImage(image, prompt, { timeout, policy, images = [] }) {
 	const request = buildImageRequest(image, prompt, images);
+	const started = Date.now();
 	let response;
 	try {
 		response = await fetchWithRetry({ ...request, method: "POST", timeout, ...(policy && { policy }) });
 	} catch (error) {
-		throw new UpstreamError(`连不上画图服务：${failureText(error)}`);
+		throw new UpstreamError(`连不上画图服务：${networkFailure(error, "图片生成", started, timeout)}`);
 	}
 	return parseImageResponse(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"));
 }
