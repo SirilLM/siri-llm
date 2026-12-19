@@ -12,6 +12,66 @@ const LOOKUP = (() => {
 	return table;
 })();
 
+/**
+ * 字符串按 UTF-8 编码后占多少字节。Stash 的 $httpClient 收到字符串请求体时会用 chunked 传输，
+ * 老式 Python 网关不认；显式给出 Content-Length 时需要准确的字节数，不能直接用字符串 length。
+ * @param {string} text 任意字符串（可能含中文、emoji）
+ * @returns {number} UTF-8 字节数
+ */
+export function utf8Length(text) {
+	let bytes = 0;
+	for (let i = 0; i < text.length; i++) {
+		const code = text.charCodeAt(i);
+		if (code < 0x80) bytes += 1;
+		else if (code < 0x800) bytes += 2;
+		else if (code >= 0xd800 && code <= 0xdbff) {
+			const low = text.charCodeAt(i + 1);
+			if (low >= 0xdc00 && low <= 0xdfff) {
+				bytes += 4;
+				i += 1;
+			} else bytes += 3;
+		} else bytes += 3;
+	}
+	return bytes;
+}
+
+/**
+ * 字符串 → UTF-8 字节。Stash 的 $httpClient 收到字符串请求体时会用 chunked，传 Uint8Array 才会按固定长度发送。
+ * @param {string} text 任意字符串（可能含中文、emoji）
+ * @returns {Uint8Array} UTF-8 字节
+ */
+export function utf8Bytes(text) {
+	const out = new Uint8Array(utf8Length(text));
+	let offset = 0;
+	for (let i = 0; i < text.length; i++) {
+		let code = text.charCodeAt(i);
+		if (code < 0x80) out[offset++] = code;
+		else if (code < 0x800) {
+			out[offset++] = 0xc0 | (code >> 6);
+			out[offset++] = 0x80 | (code & 0x3f);
+		} else {
+			if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+				const low = text.charCodeAt(i + 1);
+				if (low >= 0xdc00 && low <= 0xdfff) {
+					code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
+					i += 1;
+				} else code = 0xfffd;
+			} else if (code >= 0xd800 && code <= 0xdfff) code = 0xfffd;
+			if (code >= 0x10000) {
+				out[offset++] = 0xf0 | (code >> 18);
+				out[offset++] = 0x80 | ((code >> 12) & 0x3f);
+				out[offset++] = 0x80 | ((code >> 6) & 0x3f);
+				out[offset++] = 0x80 | (code & 0x3f);
+			} else {
+				out[offset++] = 0xe0 | (code >> 12);
+				out[offset++] = 0x80 | ((code >> 6) & 0x3f);
+				out[offset++] = 0x80 | (code & 0x3f);
+			}
+		}
+	}
+	return out;
+}
+
 /** 一个字符的 6 位数值；不是 base64 字符（含非 ASCII）时是 255 */
 const sextet = code => (code < 128 ? LOOKUP[code] : 255);
 

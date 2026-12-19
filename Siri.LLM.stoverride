@@ -4,7 +4,7 @@ author: 'baby'
 homepage: 'https://github.com/SirilLM/siri-llm'
 icon: 'https://raw.githubusercontent.com/SirilLM/siri-llm/main/icons/siri-llm.png'
 category: 'AI'
-date: '2026-12-18'
+date: '2026-12-19'
 version: '1.7.0'
 arguments-version: 1
 arguments:
