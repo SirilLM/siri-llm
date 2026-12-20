@@ -358,8 +358,10 @@ export function client(boot) {
 
 	/** 测试结果（概览和模型页共用） */
 	const testResultRow = result => {
-		const meta = [result.ok ? "成功" : "失败", result.ms === undefined ? "" : seconds(result.ms), result.sources ? result.sources + " 条来源" : "", result.label ? result.label + SEP + result.model : ""].filter(Boolean).join(SEP);
-		return resultRow({ ok: result.ok, meta, body: result.ok ? result.reply || "（模型没有返回内容）" : result.error });
+		const meta = [result.ok ? "成功" : "失败", result.ms === undefined ? "" : seconds(result.ms), result.searched === undefined ? "" : result.searched ? "已联网" : "未收到联网记录", result.label ? result.label + SEP + result.model : ""].filter(Boolean).join(SEP);
+		const body = result.ok ? result.reply || "（模型没有返回内容）" : result.error;
+		const links = result.sources?.flatMap(({ url, title }) => ["\n", h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, title)]);
+		return resultRow({ ok: result.ok, meta, body: links ? [body, ...links] : body });
 	};
 
 	const heroCard = () => {
@@ -544,7 +546,7 @@ export function client(boot) {
 		const rows = [
 			picker,
 			textRow({ title: "名称", name: field("Name"), placeholder: "给它起个名字", onedit: rename }),
-			selectRow({ title: "接口格式", name: field("Format"), options: view.formats.map(entry => ({ value: entry.id, label: entry.label })), fallback: "openai", after: () => renderOne("model") }),
+			selectRow({ title: "接口格式", name: field("Format"), options: view.formats.map(entry => ({ value: entry.id, label: entry.label })), fallback: "openai", after: renderPage }),
 			textRow({
 				title: "地址",
 				name: field("URL"),
@@ -728,12 +730,13 @@ export function client(boot) {
 		return item.format || "openai";
 	};
 
-	/** 当前对话服务商能否开启联网搜索：支持 Responses、Gemini 原生、Claude 格式以及 DeepSeek；exclusive 表示与画图互斥 */
+	/** 当前对话服务商能否开启联网搜索：exclusive 表示与画图互斥 */
 	const searchCapability = () => {
 		const item = provider();
 		const format = chatFormat();
 		const model = val(modelName(item)) || item.model || "";
 		if (item.id === "deepseek") return { hint: "只有 deepseek-flash 支持", exclusive: true };
+		if (format === "openai") return { hint: "联网需要中转支持 Responses，仅支持 Chat 时自动回退", exclusive: false };
 		if (format === "gemini") return { hint: "使用 Gemini 原生 Google 搜索", exclusive: true };
 		if (format === "responses") return { hint: item.id === "grok" ? "使用 Grok 原生 web_search" : "使用 Responses 原生 web_search", exclusive: false };
 		if (format === "anthropic") {
@@ -743,8 +746,6 @@ export function client(boot) {
 		return null;
 	};
 
-	/** 联网搜索现在是不是打开（含还没保存的修改） */
-	const searchOn = () => Boolean(searchCapability()) && val("WebSearch") === "1";
 	const searchExclusiveOn = () => Boolean(searchCapability()?.exclusive) && val("WebSearch") === "1";
 
 	/** 联网搜索：开关 + 说明。当前服务商/格式不支持时不显示 */
@@ -752,6 +753,10 @@ export function client(boot) {
 		const cap = searchCapability();
 		if (!cap) return null;
 		const on = val("WebSearch") === "1";
+		const option = (name, title) => row(label(title), switchControl(val(name) === "1", title, next => {
+			edit(name, next ? "1" : "0");
+			renderOne("search");
+		}));
 		return h(
 			"section",
 			{ class: "card" },
@@ -767,10 +772,12 @@ export function client(boot) {
 			h(
 				"div",
 				{ class: "explain" },
-				h("p", { class: "summary" }, "Siri 对话和视觉智能在回答前先上网搜索，回答里附上来源卡片。"),
+				h("p", { class: "summary" }, "Siri 对话和视觉智能可按需搜索，服务商可能另行收费。"),
 				h("p", { class: "state" + (on ? " active" : "") }, cap.exclusive ? "打开：与画图自动切换（画图或改图时暂停联网）。" : "打开：可与画图同时使用。"),
 				h("p", { class: "state" + (on ? "" : " active") }, "关闭：只用模型自己的知识回答。"),
 			),
+			on && provider().id === "grok" ? list([option("XSearch", "搜索 X")]) : null,
+			on && provider().id === "deepseek" ? list([option("ReadURL", "阅读链接")]) : null,
 		);
 	};
 
