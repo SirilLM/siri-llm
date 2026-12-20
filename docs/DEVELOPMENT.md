@@ -53,7 +53,7 @@ src/vision.mjs       视觉智能（相机识图）：内置提示词、不能�
 src/features.mjs     接管项：按 User-Agent 认出是哪个功能发的请求、各自的开关和说明
 src/headers.mjs      读请求头（名字不分大小写）
 src/config.mjs       参数解析与校验
-src/providers.mjs    服务商表（想再兼容一家，在这里加一行；`textOnly` 标出不能识图的型号，`body` 是对话请求里固定带的参数，`serverTools` 是服务商自己执行的工具，用户打开 `WebSearch` 才带上）
+src/providers.mjs    服务商表、识图能力与服务端搜索工具
 src/custom.mjs       自定义服务商：设置项的名字、接口格式和模板、请求头 / 请求体参数的校验、整理成配置
 src/urls.mjs         服务商地址的整理（自动补 /v1、Azure 的资源地址和 api-version、认 Google 的地址）
 src/llm.mjs          构造请求、解析 OpenAI（对话、Responses）/ Claude / Gemini 原生四种格式的返回（含工具调用和网址引用）、请求被对方断开、上游回 503 时重发一次（fetchWithRetry）
@@ -69,7 +69,7 @@ src/log.mjs          不带 emoji 的日志；脚本结束时交出结果（Quan
 src/platform.mjs     当前是哪个代理工具，及报错里对应的说法
 src/forward.mjs      Quantumult X 的「原样放行」：脚本重发原请求
 src/constants.mjs    要拦截的主机名与 pattern
-src/arguments.mjs    模块参数表（各工具的配置文件由它生成）
+src/arguments.mjs    模块参数表（各工具的配置文件由它生成）。构建时由 `bundle-options.mjs` 向面板注入 `ARGUMENT_DEFAULTS`，参数说明留给配置生成器。
 src/module.mjs       生成五个配置：.sgmodule（Surge）、.lpx（Loon）、.quanx.conf（Quantumult X，给远程重写用，不带段头）、.stoverride（Stash）、.shadowrocket.sgmodule（Shadowrocket，没有 [Panel] 和参数，脚本用 WebView 引擎）
 src/deps.mjs         统一从 util 取用工具；补上 Loon / Stash / Shadowrocket 删存储、Quantumult X 取二进制、Stash 发请求
 src/request.entry.mjs  esbuild 入口：打包成 dist/SiriLLM.request.js（对话脚本）
@@ -97,6 +97,7 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 - 断流重发：连接被复用时，如果对方已经把它关掉，会报 `EOF`、`Connection reset by peer` 之类的错，原样重发一次通常就通（`src/llm.mjs` 的 `fetchWithRetry`，对话、画图、下载都走它）。只认这类错误：超时、DNS、证书不重发；剩下的时间不到 10 秒也不重发。不加 `Connection: close`，HTTP/2 不允许这个头。
 - 上游忙：抓包里 Gemini 回过一次 503（`UNAVAILABLE`，「This model is currently experiencing high demand」）。`fetchWithRetry` 对 503 隔 1 秒（util 的 `wait`，Surge 手册确认脚本支持 `setTimeout`）再发一次，同样只一次、剩不到 10 秒不发，重发的超时是剩下的秒数减去等的 1 秒。只认 503：429（限流）、502 / 504（网关）、529（Claude 过载）不重发，要加再说。日志里会有「上游回 503（太忙），1 秒后重发一次」。
 - 联网搜索：由 `resolveServerTools`（`src/providers.mjs`）统一按服务商/接口格式决定服务端搜索工具与互斥策略——`deepseek-flash` 带 `DEEPSEEK_WEB_TOOLS`（互斥）、`responses`（含内置 OpenAI / Grok）带 `RESPONSES_WEB_TOOLS`（可与画图共存）、`gemini`（内置 Gemini 原生 `:generateContent`）带 `GEMINI_WEB_TOOLS`（互斥）、`anthropic` 带 `ANTHROPIC_WEB_TOOLS`（Claude 可与画图共存；Gemini 经兼容中转映射 Google Search 时互斥）。`extractAnnotations`（`src/llm.mjs`）统一解析各家引用（含 Gemini `groundingMetadata.groundingChunks`、xAI 顶层 `citations` 与 Anthropic `web_search_tool_result`），`createSiriResponse` 在 `text.value.done` 和 `content[].done` 之间补发 `text.annotations[].added`。`see`（视觉智能）与 `testModel` 均复用 `serverTools`，方便相机识图联网并出来源卡片。
+- 对 OpenAI 兼容中转和自定义服务商，`resolveConfig` 保留 Chat 请求体，另在 `searchConfig` 中转换 Responses 的思考参数。`callModel` 只在请求带服务端工具时应用该配置。若接口不支持，按原参数和客户端工具重新构造 Chat 请求，沿用剩余时间。鉴权失败和限流不会触发协议回退。
 - 联网和画图互斥策略：DeepSeek 官方页的错误表写着 `other tools cannot be used together with deepseek_web_search, …`，Gemini 原生及经兼容中转走 Google Search grounding 时同样不能在同一次请求里混发客户端工具，因此这类 `exclusive: true` 场景在 `resolveConfig` 里保留 `image` 并标记 `toolsExclusive: true`，由 `converse` 在首轮同时把 `generate_image` 与轻量的 `search_web`（`SEARCH_TOOL`）两个客户端工具交给模型自主判断，不做硬编码词表校验：调用 `generate_image` 直接画图/改图，调用 `search_web` 再改发服务端联网搜索并返回来源卡片，普通问答首轮直接返回；Responses 格式与 Claude 模型下两者仍同请求共存。DeepSeek 的情况更细：[@TFOjojo](https://github.com/TFOjojo) 用真实密钥试过，关闭思考时联网工具加一个客户端函数工具回 400（`client tools can only be used together with deepseek_web_search in thinking mode`），开思考回 200。预设一直带 `thinking: disabled`（`src/providers.mjs`），没有改成开思考：官方文档写开思考后联网变成「深度思考搜索」（回答前最多约 20 次工具调用），而且请求带 `tools` 时要把之前每一轮的 `reasoning_content` 传回去，否则回 400；模块的对话历史里没有存这个字段，第二轮预计 400，没有验证。要同请求混用，需先存 `reasoning_content`，再用真实密钥核对第二轮。
 - 工具被拒时一级一级退：`askModel`（`src/main.mjs`）按「联网 + 画图 → 只留画图 → 都不带」重试，所以联网工具被拒不会连带关掉画图。`toolsRejected` 也认 `web search`：Claude 的文档写明，管理员关了联网搜索时，带这个工具的请求回 400 `invalid_request_error`，说明里只有 web search is not enabled，没有「tool」。
 - 画图的默认参数：`gpt-image*` 在非 Google 地址默认带 `output_format: jpeg`。官方 OpenAI 的预设自带；中转和自定义服务商是默认值，记在 `image.optionalExtra`（`imageExtra`，`src/config.mjs`），`generateImage` 遇到 400 / 422 时去掉它重试一次，没有这个默认值时能用的中转照旧能用。

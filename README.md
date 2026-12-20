@@ -21,7 +21,7 @@ Surge、Loon、Quantumult X、Stash、Shadowrocket 通用：把 Siri 的通用�
 
 写作工具的「撰写」和视觉智能也一并接管，每一项都能单独开关，关掉的原样交给千问。
 支持 Grok、Claude、GPT、Gemini、DeepSeek，以及 OpenAI 兼容和 Claude 格式的中转，还能添加自己的服务商。
-Grok、ChatGPT、Gemini、Claude、DeepSeek，以及 Responses、Claude 格式的中转可以打开联网搜索，回答附来源卡片。
+Grok、ChatGPT、Gemini、Claude、DeepSeek，以及支持 Responses 或 Claude 联网工具的中转可以打开[联网搜索](docs/USAGE.md#联网搜索)。在「测试连接」里可以查看联网记录和来源链接。
 Gemini、ChatGPT 和 Grok 可以基于你发来的照片或刚画的图改图。
 
 ## 打开方法
