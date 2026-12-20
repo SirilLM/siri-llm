@@ -274,3 +274,42 @@ test("callModel（Azure OpenAI）：发到部署地址，带 api-version 和 api
 	assert.equal(up.requests[0].headers["api-key"], "k1");
 	assert.equal(up.requests[0].headers.authorization, undefined);
 });
+
+test("流式工具分片按编号拼接，仅处理已完成的调用", () => {
+	const stream = events => parseResponse(200, events.map(e => "data: " + JSON.stringify(e)).join("\n\n"));
+	const chat = [
+		{ choices: [{ delta: { tool_calls: [{ index: 0, function: { name: "create_note", arguments: '{"title":' } }] } }] },
+		{ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"note"}' } }] } }] },
+		{ choices: [{ finish_reason: "tool_calls" }] },
+	];
+	const claude = [
+		{ type: "content_block_start", index: 1, content_block: { type: "tool_use", name: "create_note", input: {} } },
+		{ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"title":"note"}' } },
+		{ type: "message_delta", delta: { stop_reason: "tool_use" } },
+	];
+	for (const events of [chat, claude]) {
+		assert.deepEqual(stream(events).toolCalls, [{ name: "create_note", arguments: { title: "note" } }]);
+		assert.throws(() => stream(events.slice(0, -1)), /未完成/);
+	}
+	const call = { type: "function_call", name: "create_note", arguments: "{}" };
+	for (const reply of [{ status: "incomplete", output: [call] }, { output: [{ ...call, status: "in_progress" }] }]) {
+		assert.throws(() => parseResponse(200, JSON.stringify(reply)), /未完成/);
+	}
+	assert.equal(stream([{ type: "response.output_text.delta", delta: "你好" }, { type: "response.completed", response: { output: [] } }]).text, "你好");
+});
+
+test("自定义工具保留额外参数，系统操作使用脚本声明的字段", () => {
+	const customTools = [{ type: "function", name: "create_note" }, { type: "web_search", search_context_size: "low" }];
+	const cfg = custom({ Format: "responses", Body: JSON.stringify({ tools: customTools }) });
+	const note = { name: "create_note", parameters: { type: "object", required: ["title", "body"] } };
+	const req = buildRequest(cfg, "", [text("创建备忘录")], { tools: [note], serverTools: [{ type: "web_search" }] });
+	assert.deepEqual(JSON.parse(req.body).tools, [{ type: "function", ...note }, customTools[1]]);
+});
+
+test("各接口标明输出被截断时不执行工具", () => {
+	for (const response of [
+		{ content: [{ type: "tool_use", name: "create_note" }], stop_reason: "max_tokens" },
+		{ choices: [{ message: { tool_calls: [{ function: { name: "create_note" } }] }, finish_reason: "length" }] },
+		{ candidates: [{ content: { parts: [{ functionCall: { name: "create_note" } }] }, finishReason: "MAX_TOKENS" }] },
+	]) assert.throws(() => parseResponse(200, JSON.stringify(response)), /未完成/);
+});

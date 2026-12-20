@@ -42,7 +42,7 @@ const pushHistory = (history, entry) => [entry, ...(Array.isArray(history) ? his
 
 /**
  * 记录一次请求的结果，并累加成功 / 失败次数。
- * @param {{ok:boolean,kind:"text"|"image",feature?:"chat"|"compose"|"vision",provider?:string,label?:string,model?:string,ms:number,chars:number,error?:string}} result 本次结果
+ * @param {{ok:boolean,kind:"text"|"image"|"action",feature?:"chat"|"compose"|"vision",provider?:string,label?:string,model?:string,ms:number,chars:number,error?:string}} result 本次结果
  */
 export function recordRequest(result) {
 	const state = readState();

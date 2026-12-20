@@ -593,10 +593,41 @@ test("测试绘图：交出草稿和描述，显示图片（data 地址）、格
 
 // ---------- 提示词页 ----------
 
-test("提示词：三份提示词折叠着，只显示「使用内置」还是「自定义」；点开才看到内容；点标题或按回车 / 空格展开收起", async () => {
+test("系统操作提示词和指令独立保存，实时预览可选段和校验错误，切回内置恢复默认", async () => {
+	const panel = await openPanel({ args: GROK });
+	panel.go("提示词");
+	const title = "日历指令";
+	for (const label of ["日历识屏提示词", title]) {
+		panel.expand(label);
+		panel.cardButton(label, "自定义").click();
+	}
+	panel.type(panel.area("日历识屏提示词"), "使用场馆原名");
+	const preview = () => panel.section(title).querySelector(".preview").textContent;
+	const input = panel.area(title);
+	const builtin = input.value;
+	const count = panel.calls.length;
+	panel.type(input, "添加{时间}");
+	assert.match(preview(), /请保留 \[reference\]/);
+	const custom = "安排{时间}[于{地点}]的[reference]";
+	panel.type(input, custom);
+	assert.equal(panel.area(title), input);
+	assert.match(preview(), /安排2027年1月3日下午3点于市图书馆的读书会/);
+	assert.match(preview(), /安排2027年1月3日下午3点的读书会/);
+	assert.equal(panel.calls.length, count);
+	panel.button("保存").click();
+	await panel.settle();
+	assert.deepEqual(readSettings(), { CalendarTemplate: custom, ScreenCalendarPrompt: "使用场馆原名" });
+	panel.cardButton(title, "内置").click();
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(panel.area(title).value, builtin);
+	assert.deepEqual(readSettings(), { CalendarTemplate: "", ScreenCalendarPrompt: "使用场馆原名" });
+});
+
+test("提示词：提示词和指令折叠着，只显示「使用内置」还是「自定义」；点开才看到内容；点标题或按回车 / 空格展开收起", async () => {
 	const panel = await openPanel({ args: { ...GROK, ComposePrompt: "模块里的创作提示词" } });
 	panel.go("提示词");
-	assert.deepEqual(panel.titles(), ["Siri 对话提示词", "写作工具提示词", "视觉智能提示词"]);
+	assert.deepEqual(panel.titles(), ["Siri 对话提示词", "写作工具提示词", "视觉智能提示词", "日历提示词", "日历识屏提示词", "提醒事项提示词", "备忘录提示词", "日历指令", "提醒事项指令", "备忘录指令"]);
 	const summary = title => [panel.section(title).querySelector(".hint").textContent, panel.section(title).querySelector(".badge").textContent, panel.section(title).querySelector(".card-head").getAttribute("aria-expanded")];
 	assert.deepEqual(summary("Siri 对话提示词"), ["使用内置", "内置", "false"]);
 	assert.deepEqual(summary("写作工具提示词"), ["自定义 · 9 字", "自定义", "false"], "模块参数里填了，就是自定义");
@@ -945,7 +976,7 @@ test("换页：草稿不会丢，标题和高亮的标签跟着变；只画当�
 	panel.go("模型");
 	assert.equal(panel.page(), "模型");
 	assert.equal(panel.app.querySelector("h1").textContent, "模型");
-	assert.deepEqual(panel.titles(), ["对话模型", "联网搜索", "测试连接", "绘图"]);
+	assert.deepEqual(panel.titles(), ["对话模型", "联网搜索", "Siri 系统操作", "测试连接", "绘图"]);
 	assert.equal(panel.barCount(), "1 项未保存", "草稿还在");
 	assert.equal(panel.tabNames().length, 5);
 
