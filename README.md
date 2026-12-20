@@ -11,13 +11,14 @@
   <a href="https://t.me/QuanXApp"><img src="https://img.shields.io/badge/Quantumult%20X-%E6%94%AF%E6%8C%81-brightgreen?style=flat-square" alt="Quantumult X"></a>
   <a href="https://t.me/StashFans"><img src="https://img.shields.io/badge/Stash-%E6%94%AF%E6%8C%81-purple?style=flat-square" alt="Stash"></a>
   <a href="https://t.me/ShadowrocketApp"><img src="https://img.shields.io/badge/Shadowrocket-%E6%94%AF%E6%8C%81-red?style=flat-square" alt="Shadowrocket"></a>
+  <a href="https://t.me/clashbyclash"><img src="https://img.shields.io/badge/Clash-%E6%94%AF%E6%8C%81-black?style=flat-square" alt="Clash"></a>
 </p>
 
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
 > 作者：baby。当前由 [SirilLM/siri-llm](<https://github.com/SirilLM/siri-llm>) 仓库维护。
 
-Surge、Loon、Quantumult X、Stash、Shadowrocket 通用：把 Siri 的通用问答和画图改成用你自己的大模型，不需要服务器。
+Surge、Loon、Quantumult X、Stash、Shadowrocket、Clash 通用：把 Siri 的通用问答和画图改成用你自己的大模型，不需要服务器。
 
 写作工具的「撰写」和视觉智能也一并接管，每一项都能单独开关，关掉的原样交给千问。
 支持 Grok、Claude、GPT、Gemini、DeepSeek，以及 OpenAI 兼容和 Claude 格式的中转，还能添加自己的服务商。
@@ -56,6 +57,14 @@ https://raw.githubusercontent.com/SirilLM/siri-llm/main/Siri.LLM.stoverride
 https://raw.githubusercontent.com/SirilLM/siri-llm/main/Siri.LLM.shadowrocket.sgmodule
 
 脚本用 WebView 引擎，需要 Shadowrocket 2.2.78 及以上。
+
+### Clash 模块
+
+https://raw.githubusercontent.com/SirilLM/siri-llm/main/Siri.LLM.sgmodule
+
+和 Surge 用同一个模块：在 Clash 的模块页点「添加模块」，粘贴这个链接；第一次用时按提示生成并信任证书。
+Clash 按 Surge 的写法运行这个模块的脚本，所以脚本里提到的「Surge 的模块参数」，在 Clash 里就是这个模块的参数；也可以在设置面板里改。
+依据 Clash 对 Surge 模块的兼容编写，还没在真机上用过。
 
 Surge 和 Stash 的脚本默认一天更新一次，想马上用新版，在工具里手动更新。
 

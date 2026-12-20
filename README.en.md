@@ -11,13 +11,14 @@
   <a href="https://t.me/QuanXApp"><img src="https://img.shields.io/badge/Quantumult%20X-Supported-brightgreen?style=flat-square" alt="Quantumult X"></a>
   <a href="https://t.me/StashFans"><img src="https://img.shields.io/badge/Stash-Supported-purple?style=flat-square" alt="Stash"></a>
   <a href="https://t.me/ShadowrocketApp"><img src="https://img.shields.io/badge/Shadowrocket-Supported-red?style=flat-square" alt="Shadowrocket"></a>
+  <a href="https://t.me/clashbyclash"><img src="https://img.shields.io/badge/Clash-Supported-black?style=flat-square" alt="Clash"></a>
 </p>
 
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
 > Author: baby. Currently maintained by [SirilLM/siri-llm](<https://github.com/SirilLM/siri-llm>).
 
-Works with Surge, Loon, Quantumult X, Stash, and Shadowrocket: replace Siri's general Q&A and image generation with your own LLM—no server needed.
+Works with Surge, Loon, Quantumult X, Stash, Shadowrocket, and Clash: replace Siri's general Q&A and image generation with your own LLM—no server needed.
 
 The "Compose" feature in Writing Tools and Visual Intelligence are also covered. Each feature can be toggled separately; when disabled, it falls back to Qwen as before.
 Supports Grok, Claude, GPT, Gemini, DeepSeek, plus OpenAI-compatible and Claude-format relays, and you can add custom providers.
@@ -56,6 +57,14 @@ Override arguments require Stash 5.0 or later.
 https://raw.githubusercontent.com/SirilLM/siri-llm/main/Siri.LLM.shadowrocket.sgmodule
 
 Scripts use the WebView engine, requiring Shadowrocket 2.2.78 or later.
+
+### Clash Module
+
+https://raw.githubusercontent.com/SirilLM/siri-llm/main/Siri.LLM.sgmodule
+
+Clash uses the same module as Surge: on the Modules page in Clash, tap "Add Module" and paste this link; the first time, follow the prompts to create and trust the certificate.
+Clash runs this module's scripts the way Surge does, so where a script mentions "Surge module arguments", in Clash that means this module's arguments; you can also change them in the settings panel.
+Written from Clash's compatibility with Surge modules; not yet tried on a real device.
 
 Surge and Stash scripts update once a day by default. To use a new version immediately, update manually in the app.
 
