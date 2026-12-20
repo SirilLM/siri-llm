@@ -8,7 +8,7 @@ Supports Grok, Claude, GPT, Gemini, DeepSeek, and any OpenAI-compatible or Claud
 
 ## How It Works
 
-The module intercepts four kinds of requests, all handled locally on the phone:
+By default the phone handles the four types of requests below. With [streaming](STREAMING.md) enabled, the Worker receives provider keys, custom headers, prompts, messages, images and the session key for the request. Use a Worker you trust.
 
 | Intercepted request | What it does |
 | --- | --- |
@@ -98,6 +98,9 @@ These arguments can also be changed in the [settings panel](#settings-panel); it
 | `MaxTokens` | Maximum tokens for an answer; leave empty to let the provider decide (Claude defaults to 16000: it thinks first and thinking also consumes this budget, so too small a value can squeeze out the answer) |
 | `Timeout` | Maximum wait in seconds, from 10 to 110, default 60. If the connection is closed by the peer (EOF, connection reset, etc.), it retries once if at least 10 seconds remain; if upstream returns 503 (model too busy), it retries after 1 second under the same condition. Timeouts and other errors are not retried |
 | `Policy` | Which policy group to use for model requests; leave empty to select automatically by rules |
+| `EnableStream` | Off by default (`0`). Saving a new address and token tests the Worker and enables streaming if the test succeeds. Quantumult X stays in local mode. |
+| `StreamURL` | Trusted HTTPS Worker address. Plain HTTP is limited to loopback. |
+| `StreamToken` | Required for streaming. Must match `STREAM_TOKEN` on the Worker. Enter it again when changing the address. |
 | `AccountText` | Text shown for the account name on the settings page, see below |
 | `EnableChat`, `EnableCompose`, `EnableVision`, `EnableAccount` | Takeover switches: Siri conversation, Writing Tools, Visual Intelligence, and settings-page account name. Default `1` (on); set to `0` to pass through to Qwen. See [Takeover Switches](#takeover-switches) |
 | `LogLevel` | Log level, default `WARN` |
@@ -201,6 +204,7 @@ Under "Model → Image" in the settings panel, pick a relay or custom provider. 
 
 - Auto polling can be 10, 20 (default), or 40 seconds, or "Submit only". It polls about every 2 seconds and still stays within this request's overall time limit. "Submit only" suits devices where Siri waits only briefly.
 - After a successful submit, the task ID is saved first. Later, say "查看刚才的图片" (show the image from just now) to Siri to fetch the latest task for the current service, or reopen the panel and fetch a specific task by time under "Model → Image". Fetching never regenerates the image. Download links returned by the server may expire even while the task is still valid.
+- In streaming mode the Worker keeps the latest encrypted task ID per device and image service for up to 24 hours. A new submission replaces the previous record. Use “取回流式任务” under Model → Image to retrieve it.
 - Up to 5 task records are kept on the device and ignored after 24 hours. Only tasks matching the current provider, API root URL, and protocol are shown. Task records do not store keys, prompts, images, or signed links. After changing the key, earlier tasks may no longer be fetchable.
 - A submit that never returned a task ID cannot be recovered. It is not retried automatically and does not fall back to the synchronous API, to avoid being billed twice. The async protocol does not change reference-photo permissions.
 
@@ -277,7 +281,7 @@ When you ask Siri a follow-up, the request goes to `/v1/sessions/<session>/respo
 - Failed rounds are not stored.
 - Follow-up responses reuse the original session ID and do not send `session.created` at the start.
 - If the request already carries previous answers (Writing Tools follow-ups do), it is treated as a complete conversation and no stored history is added.
-- Conversations and photos stay only on the phone; expired ones are cleaned up after the next successful answer.
+- Local mode saves conversation history on the phone. Streaming mode caches encrypted history on the Worker for one hour and generated images separately for ten minutes.
 
 ## Settings Panel
 
@@ -392,7 +396,7 @@ The built-in system prompt also asks the model not to use emoji in answers. To c
 
 ## Known Limitations
 
-- **The answer appears only after the model finishes writing.** Surge scripts can only return the entire response at once, with no streaming text. For long text, use a fast model and increase `Timeout`.
+- **Local mode displays the completed answer.** To display text as it arrives, configure a [streaming Worker](STREAMING.md). For long text, use a fast model and increase `Timeout`.
 - **No file or emergency-call tools; web search must be enabled manually.** Tool declarations in Siri requests are ignored. See [Web Search](#web-search); when it is off or the interface does not support it, the model may invent answers to questions needing live data such as weather or news.
 - **DeepSeek and native Gemini web search cannot share one request with image tools, so the model routes between them on the first turn.** With DeepSeek thinking disabled, the API does not accept web tools together with client tools such as image generation ([@TFOjojo](https://github.com/TFOjojo) tested this with a real key and got a 400); with thinking enabled they can be sent together, but web search becomes a slower "deep thinking search" and follow-up turns must pass the earlier reasoning back, so the module keeps thinking off by default; see [Development](DEVELOPMENT.en.md) for details. Web search itself was tested with a real key by [@find-deer-by-dust](https://github.com/find-deer-by-dust) and works. Web search in Responses and Claude formats was tested by [@flipped0119](https://github.com/flipped0119) on their own relay and works. Siri source-card event names and fields come from [@shine1973](https://github.com/shine1973)'s commit and have not been compared with real Qwen responses.
 - **Text answers have been verified on real devices** (Siri on iOS 27.3 displays them correctly; tested on both Surge and Loon). Follow-up syntax and Gemini image generation syntax were tested by [@Rabbit-Spec](https://github.com/Rabbit-Spec) on iOS and Mac. Image generation and the settings-page account name were tested by [@find-deer-by-dust](https://github.com/find-deer-by-dust) on Shadowrocket and work.

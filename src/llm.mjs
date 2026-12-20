@@ -58,24 +58,30 @@ const MIN_RETRY_SECONDS = 10;
  * @param {(ms:number) => Promise<void>} [pause] 等待一会儿，供测试注入
  * @returns {Promise<object>} 响应
  */
-export async function fetchWithRetry(request, now = Date.now, pause = wait) {
+export function fetchWithRetry(request, now, pause) {
+	return sendWithRetry(request, fetch, { now, pause, info: log.info });
+}
+
+/** 统一控制重试次数和剩余时间，兼容代理响应和 Worker 的原生 Response。 */
+export async function sendWithRetry(request, send, { now = Date.now, pause = wait, info } = {}) {
 	const started = now();
 	const secondsLeft = () => Math.floor(((Number(request.timeout) || 0) * 1000 - (now() - started)) / 1000);
 	let response;
 	let left;
 	try {
-		response = await fetch(request);
+		response = await send(request);
 	} catch (error) {
 		left = secondsLeft();
 		if (!DROPPED.test(failureText(error)) || left < MIN_RETRY_SECONDS) throw error;
-		return fetch({ ...request, timeout: left });
+		return send({ ...request, timeout: left });
 	}
 	if (response.status !== BUSY_STATUS) return response;
 	left = secondsLeft();
 	if (left < MIN_RETRY_SECONDS) return response;
-	log.info(`上游回 ${BUSY_STATUS}（太忙），${BUSY_PAUSE_MS / 1000} 秒后重发一次`);
+	response.body?.cancel?.().catch(() => {});
+	info?.(`上游回 ${BUSY_STATUS}（太忙），${BUSY_PAUSE_MS / 1000} 秒后重发一次`);
 	await pause(BUSY_PAUSE_MS);
-	return fetch({ ...request, timeout: left - BUSY_PAUSE_MS / 1000 });
+	return send({ ...request, timeout: left - BUSY_PAUSE_MS / 1000 });
 }
 
 /**
@@ -137,7 +143,7 @@ export function mergeHeaders(base, extra) {
  * @param {Record<string, string>} [defaults] 这类请求自己要带的头，如 Content-Type
  * @returns {Record<string, string>} 请求头
  */
-export const requestHeaders = (cfg, defaults = {}) => mergeHeaders({ ...defaults, Accept: "application/json", "User-Agent": cfg.userAgent || USER_AGENT, ...authHeaders(cfg) }, cfg.headers);
+export const requestHeaders = (cfg, defaults = {}) => mergeHeaders({ Accept: "application/json", ...defaults, "User-Agent": cfg.userAgent || USER_AGENT, ...authHeaders(cfg) }, cfg.headers);
 
 /** 发给对话模型前去掉本地生成图引用（仅用于本地改图，不能作为 assistant 图片发给上游） */
 const modelParts = parts => parts.filter(part => part.type !== "image_ref");
@@ -178,7 +184,19 @@ function geminiSchema(schema) {
 	return Object.fromEntries(Object.entries(schema).map(([key, value]) => [key, key === "type" && typeof value === "string" ? value.toUpperCase() : geminiSchema(value)]));
 }
 
-const geminiEndpoint = (baseURL, model) => `${apiRoot(baseURL).replace(/\/openai$/i, "")}/models/${encodeURIComponent(model.replace(/^models\//, ""))}:generateContent`;
+/** 服务端联网工具与画图工具不能同请求共存时，由模型自主触发联网搜索的轻量路由工具 */
+export const SEARCH_TOOL = {
+	name: "search_web",
+	description: "上网搜索最新或实时信息。当用户询问新闻、天气、日期事件、价格、汇率、赛事、近期动态，或任何超出你知识范围、需要联网核实的实时事实时调用，不要靠猜测回答。",
+	parameters: {
+		type: "object",
+		properties: { query: { type: "string", description: "用于联网搜索的关键词" } },
+		required: ["query"],
+	},
+};
+
+const geminiEndpoint = (baseURL, model, stream = false) =>
+	`${apiRoot(baseURL).replace(/\/openai$/i, "")}/models/${encodeURIComponent(model.replace(/^models\//, ""))}:${stream ? "streamGenerateContent?alt=sse" : "generateContent"}`;
 
 /**
  * Azure OpenAI 的接口地址：{资源地址}/openai/deployments/{部署名}{接口}?api-version=…
@@ -201,17 +219,17 @@ function setTools(body, tools, serverTools, shape) {
 }
 
 /**
- * 按配置构造发给模型的请求（非流式：Surge 脚本只能等完整结果再一次性返回给 Siri）。
+ * 按配置构造发给模型的请求。仅 Worker 请求流式响应。
  * 接口格式有四种：openai（/chat/completions）、responses（/responses）、anthropic（/messages）、azure（Azure OpenAI 的部署地址）。
  * 自定义服务商里填的「额外请求头」「额外请求体参数」最后合并进去，同名的以用户填的为准。
  * @param {object} cfg resolveConfig 的成功结果
  * @param {string} system 系统提示词
  * @param {{role:string,parts:object[]}[]} messages 内部消息
- * @param {{maxTokens?:number,tools?:{name:string,description:string,parameters:object}[],serverTools?:object[]}} [options] maxTokens 覆盖 cfg.maxTokens；tools 是可以让模型调用的工具；serverTools 是服务商自己执行的工具（如 DeepSeek 联网搜索），原样放进 tools
+ * @param {{stream?:boolean,maxTokens?:number,tools?:{name:string,description:string,parameters:object}[],serverTools?:object[]}} [options] maxTokens 覆盖 cfg.maxTokens；tools 是可以让模型调用的工具；serverTools 是服务商自己执行的工具（如 DeepSeek 联网搜索），原样放进 tools
  * @returns {{url:string,headers:Record<string,string>,body:string}} 请求
  */
-export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens, tools, serverTools } = {}) {
-	const headers = requestHeaders(cfg, { "Content-Type": "application/json" });
+export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens, tools, serverTools, stream = false } = {}) {
+	const headers = requestHeaders(cfg, { "Content-Type": "application/json", ...(stream && { Accept: "text/event-stream" }) });
 	const finish = (url, body) => ({ url, headers, body: JSON.stringify({ ...body, ...cfg.body }) });
 	if (cfg.format === "anthropic") {
 		const body = {
@@ -219,6 +237,7 @@ export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens,
 			max_tokens: maxTokens || ANTHROPIC_DEFAULT_MAX_TOKENS,
 			system,
 			messages: messages.map(m => ({ role: m.role, content: modelParts(m.parts).map(anthropicBlock) })),
+			...(stream && { stream: true }),
 		};
 		setTools(body, tools, serverTools, t => ({ name: t.name, description: t.description, input_schema: t.parameters }));
 		return finish(endpoint(cfg.baseURL, "/messages"), body);
@@ -234,18 +253,18 @@ export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens,
 		if (tools?.length) geminiTools.push({ functionDeclarations: tools.map(t => ({ name: t.name, description: t.description, parameters: geminiSchema(t.parameters) })) });
 		if (serverTools?.length) geminiTools.push(...serverTools);
 		if (geminiTools.length > 0) body.tools = geminiTools;
-		return { url: geminiEndpoint(cfg.baseURL, cfg.model), headers, body: JSON.stringify({ ...body, ...restBody }) };
+		return { url: geminiEndpoint(cfg.baseURL, cfg.model, stream), headers, body: JSON.stringify({ ...body, ...restBody }) };
 	}
 	if (cfg.format === "responses") {
 		// store: false —— 不让服务商替你保存这次对话
-		const body = { model: cfg.model, stream: false, store: false, instructions: system, input: messages.map(m => ({ role: m.role, content: modelParts(m.parts).map(part => responsesPart(m.role, part)) })) };
+		const body = { model: cfg.model, stream: Boolean(stream), store: false, instructions: system, input: messages.map(m => ({ role: m.role, content: modelParts(m.parts).map(part => responsesPart(m.role, part)) })) };
 		if (maxTokens) body.max_output_tokens = maxTokens;
 		setTools(body, tools, serverTools, t => ({ type: "function", name: t.name, description: t.description, parameters: t.parameters }));
 		return finish(endpoint(cfg.baseURL, "/responses"), body);
 	}
 	const body = {
 		model: cfg.model,
-		stream: false,
+		stream: Boolean(stream),
 		messages: [{ role: "system", content: system }, ...messages.map(m => ({ role: m.role, content: openAIContent(m.parts) }))],
 	};
 	// 不默认限制长度：GPT-5 / o 系列等推理模型不接受 max_tokens，且会把额度花在思考上
@@ -282,7 +301,7 @@ export function notJsonError(status, body, contentType = "") {
  * @param {unknown} raw 原始参数
  * @returns {object} 参数对象，解析不了时为空对象
  */
-function toolArguments(raw) {
+export function toolArguments(raw) {
 	if (raw && typeof raw === "object") return raw;
 	try {
 		return JSON.parse(String(raw));

@@ -295,7 +295,7 @@ test("generateImage：生成已经用完了时间，下载也至少给 1 秒", a
 	);
 });
 
-test("sourceImages：只取最近一条带照片的消息且上限 4 张", () => {
+test("sourceImages：只取最近一条带照片的消息且上限 4 张", async () => {
 	const img = n => ({ type: "image", mime: "image/jpeg", data: `DATA${n}` });
 	const messages = [
 		{ role: "user", parts: [img(0), { type: "text", text: "旧图" }] },
@@ -303,12 +303,13 @@ test("sourceImages：只取最近一条带照片的消息且上限 4 张", () =>
 		{ role: "user", parts: [img(1), img(2), img(3), img(4), img(5), { type: "text", text: "新图" }] },
 		{ role: "user", parts: [{ type: "text", text: "追问改图" }] },
 	];
-	assert.equal(sourceImages(messages).length, MAX_EDIT_IMAGES);
+	const sources = await sourceImages(messages);
+	assert.equal(sources.length, MAX_EDIT_IMAGES);
 	assert.deepEqual(
-		sourceImages(messages).map(item => item.data),
+		sources.map(item => item.data),
 		["DATA1", "DATA2", "DATA3", "DATA4"],
 	);
-	assert.deepEqual(sourceImages([{ role: "user", parts: [{ type: "text", text: "没图" }] }]), []);
+	assert.deepEqual(await sourceImages([{ role: "user", parts: [{ type: "text", text: "没图" }] }]), []);
 
 	// 本地生成图引用（image_ref）：按 id 从本地存储读回；已被淘汰的引用跳过并继续往前找
 	surge.reset();
@@ -320,7 +321,7 @@ test("sourceImages：只取最近一条带照片的消息且上限 4 张", () =>
 		{ role: "assistant", parts: [{ type: "text", text: "画好了" }, { type: "image_ref", id: published.id, mime: published.mime }] },
 		{ role: "user", parts: [{ type: "text", text: "给刚才画的图加墨镜" }] },
 	];
-	const resolved = sourceImages(withRef);
+	const resolved = await sourceImages(withRef, loadImage);
 	assert.equal(resolved.length, 1);
 	assert.equal(resolved[0].mime, "image/jpeg");
 	assert.ok(resolved[0].data.length > 0);
@@ -329,7 +330,7 @@ test("sourceImages：只取最近一条带照片的消息且上限 4 张", () =>
 		{ role: "user", parts: [img(9), { type: "text", text: "原始照" }] },
 		{ role: "assistant", parts: [{ type: "text", text: "过期图" }, { type: "image_ref", id: "00000000000000000000000000000000", mime: "image/jpeg" }] },
 	];
-	assert.deepEqual(sourceImages(evicted), [{ mime: "image/jpeg", data: "DATA9" }]);
+	assert.deepEqual(await sourceImages(evicted, loadImage), [{ mime: "image/jpeg", data: "DATA9" }]);
 });
 
 test("buildImageRequest（改图）：Gemini 带 inlineData，OpenAI / Grok 走 JSON 版 /images/edits，普通中转直接报错", () => {

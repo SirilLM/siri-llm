@@ -1,8 +1,7 @@
 import { APP } from "./platform.mjs";
-import { client } from "./web-client.mjs";
+import { clientSource, styleSource } from "./web-assets.mjs";
 import { glass } from "./web-glass.mjs";
 import { FAVICON_DARK, FAVICON_LIGHT } from "./web-icon.mjs";
-import { STYLE } from "./web-style.mjs";
 
 const TITLE = "Siri 大模型";
 
@@ -58,7 +57,7 @@ const shell = ({ nonce, body, script = "" }) => `<!doctype html>
 <link rel="icon" type="image/png" media="(prefers-color-scheme: dark)" href="${FAVICON_DARK}">
 <link rel="apple-touch-icon" href="${FAVICON_LIGHT}">
 <title>${TITLE}</title>
-<style nonce="${nonce}">${STYLE}</style>
+<style nonce="${nonce}">${styleSource()}</style>
 </head>
 <body>
 ${body}
@@ -91,7 +90,7 @@ export function renderPanelPage({ token, nonce }) {
 	return shell({
 		nonce,
 		body: '<div id="app"></div>\n<div id="layer"></div>',
-		script: `<script nonce="${nonce}">(${glass.toString()})();</script>\n<script nonce="${nonce}">(${client.toString()})(${JSON.stringify({ token, app: APP })});</script>`,
+		script: `<script nonce="${nonce}">(${glass.toString()})();</script>\n<script nonce="${nonce}">(${clientSource()})(${JSON.stringify({ token, app: APP })});</script>`,
 	});
 }
 

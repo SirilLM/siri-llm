@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { ARGUMENTS } from "../src/arguments.mjs";
 import { bundleOptions } from "../bundle-options.mjs";
 import { ENTRY_PATH, IMAGE_HOST, OAUTH_HOST, PATTERNS, SIRI_HOST } from "../src/constants.mjs";
-import { renderLoon, renderModule, renderQuanX, renderShadowrocket, renderStash } from "../src/module.mjs";
+import { IMAGE_ARGS, renderLoon, renderModule, renderQuanX, renderShadowrocket, renderStash } from "../src/module.mjs";
 
 /**
  * 五个工具的配置文件：写法对照各工具格式（.sgmodule / .lpx / .quanx.conf / .stoverride / .shadowrocket.sgmodule），
@@ -92,7 +92,7 @@ test("Loon [Argument]：每个参数一行、顺序和参数表一致；输入�
 	}
 	assert.deepEqual(
 		declared.filter(item => item.select).map(item => item.name),
-		["Provider", "RelayFormat", "WebSearch", "ImageProtocol", "ImageWait", "EnableChat", "EnableCompose", "EnableVision", "EnableAccount", "LogLevel"],
+		["Provider", "RelayFormat", "WebSearch", "EnableStream", "ImageProtocol", "ImageWait", "EnableChat", "EnableCompose", "EnableVision", "EnableAccount", "LogLevel"],
 	);
 	assert.ok(!/(?:^|\n)\w+ = (?:switch|number)/.test(files.Loon), "开关用 1 / 0 的下拉，值保持文字，和 Surge 一致");
 });
@@ -113,7 +113,7 @@ test("Loon [Script]：旧语法 http-request <正则> script-path=…，参数�
 		assert.equal(Boolean(match[4]), hook.binary, `${name} 二进制`);
 		assert.equal(Number(match[5]), hook.timeout, `${name} 超时`);
 		tags.add(match[6]);
-		assert.deepEqual(match[7].split(","), name === "image" ? ["LogLevel"] : names, `${name} 拿到的参数`);
+		assert.deepEqual(match[7].split(","), name === "image" ? IMAGE_ARGS : names, `${name} 拿到的参数`);
 	}
 	assert.equal(tags.size, HOOKS.length, "每条的标签不重复");
 });

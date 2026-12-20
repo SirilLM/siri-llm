@@ -1,6 +1,15 @@
 import { readFileSync } from "node:fs";
+import { deflateRawSync } from "node:zlib";
+import { transform } from "esbuild";
+import { ARGUMENTS } from "./src/arguments.mjs";
+import { client } from "./src/web-client.mjs";
+import { STYLE } from "./src/web-style.mjs";
+import { workerCode } from "./worker/build.mjs";
 
 const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+// 与手动部署共用一份构建结果。只有打开网页或部署时才解压相应内容。
+const pack = text => JSON.stringify(deflateRawSync(text, { level: 9 }).toString("base64"));
+const { code } = await transform(client.toString(), { minify: true, target: "es2022" });
 
 /**
  * esbuild 打包选项。build.mjs 和测试共用，保证测试跑的就是最终发布的那份代码。
@@ -25,6 +34,11 @@ export const bundleOptions = {
 	legalComments: "none",
 	// 固定严格模式，产物不随上级目录里的 tsconfig 变
 	tsconfigRaw: { compilerOptions: { alwaysStrict: true } },
-	// 设置面板的「关于」里显示版本号（src/web-api.mjs 里读它）
-	define: { __SIRI_LLM_VERSION__: JSON.stringify(version) },
+	define: {
+		__SIRI_LLM_VERSION__: JSON.stringify(version),
+		__SIRI_FIELDS__: JSON.stringify(JSON.stringify(ARGUMENTS.map(({ name, value }) => ({ name, value })))),
+		__SIRI_CLIENT__: pack(code),
+		__SIRI_STYLE__: pack(STYLE),
+		__SIRI_WORKER__: pack(workerCode),
+	},
 };

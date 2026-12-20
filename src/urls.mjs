@@ -46,6 +46,18 @@ export function normalizeRelayURL(raw) {
 }
 
 /**
+ * 流式请求含密钥，只允许 HTTPS 或本机回环 HTTP。拒绝凭据、查询串和片段。
+ * @param {string} raw 用户填写的地址
+ * @returns {string} 规范后的地址；不合法时返回空字符串
+ */
+export function normalizeStreamURL(raw) {
+	const url = raw.trim().replace(/\/+$/, "");
+	const match = /^(https?):\/\/([a-z0-9.-]+|\[[\da-f:]+\])(?::(\d{1,5}))?(?:\/[^\\?#\s]*)?$/i.exec(url);
+	if (!match || (match[3] && (+match[3] < 1 || +match[3] > 65535))) return "";
+	return match[1].toLowerCase() === "https" || /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(match[2]) ? url : "";
+}
+
+/**
  * 整理 Azure OpenAI 的地址。Azure 的接口是 {资源地址}/openai/deployments/{部署名}/chat/completions?api-version=…，
  * 所以这里只留下资源地址：用户多写的 /openai、/openai/v1、/openai/deployments/…（整条接口地址）都去掉；
  * 地址后面带的 ?api-version=… 单独取出来，没带就用默认版本。不会自动补 /v1（Azure 没有这一段）。

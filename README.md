@@ -61,6 +61,8 @@ Surge 和 Stash 的脚本默认一天更新一次，想马上用新版，在工�
 
 参数、画图、自定义服务商等见[使用说明](docs/USAGE.md)，自己构建见[开发说明](docs/DEVELOPMENT.md)。
 
+[流式输出](docs/STREAMING.md)默认关闭。开启后，模型密钥、提示词、消息、图片和会话密钥会随请求发给 Worker，请只用自己信任的服务。
+
 > 真机验证过：Surge 和 Loon 的文字回答，视觉智能；续聊和 Gemini 画图的写法由 [@Rabbit-Spec](https://github.com/Rabbit-Spec) 在 iOS 和 Mac 上测试过；Quantumult X 的远程重写导入由 [@macdaox](https://github.com/macdaox) 在真机上测试过。
 > Shadowrocket 没有官方的模块文档，写法依据官方更新日志和 [@lijedi](https://github.com/lijedi) 在真机上跑通的配置；[@find-deer-by-dust](https://github.com/find-deer-by-dust) 在 2.2.93、iOS 27.3 上实测，Siri 对话、写作工具、视觉智能、设置页账号名、画图、自定义提示词都被接管，DeepSeek 的余额和联网搜索正常。
 > 其余的 Quantumult X 导入之后的运行，以及 Stash 没在真机上用过，依据抓包、官方文档和自动测试编写；设置面板换了新界面，还没有在真机上看过。
@@ -74,7 +76,7 @@ Surge 和 Stash 的脚本默认一天更新一次，想马上用新版，在工�
 
 [MIT license](LICENSE)
 
-脚本里打包了 [@nsnanocat/util](https://github.com/NSNanoCat/util)（Apache-2.0），见 [NOTICE](NOTICE)。
+脚本里打包了 [@nsnanocat/util](https://github.com/NSNanoCat/util)（Apache-2.0）和 [fflate](https://github.com/101arrowz/fflate)（MIT），见 [NOTICE](NOTICE)。
 
 ## 致谢
 

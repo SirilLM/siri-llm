@@ -7,8 +7,12 @@
 ```bash
 npm test                         # all tests (no internet access)
 npm run build                    # bundle scripts and generate configs for five tools
+npm run build:worker             # bundle the Cloudflare Worker for manual deployment
+STREAM_TOKEN=... npm run worker:dev  # run the local streaming service
 npm run dev                      # preview the settings panel on desktop
 ```
+
+The panel embeds the Cloudflare Worker from the same source build as the standalone file. Node compresses the browser script, CSS and Worker at build time. The proxy uses fflate to unpack only the asset needed for the current request.
 
 After `npm run dev`, open <http://localhost:5191/> (requires Node 22.2 or later). It passes browser requests to the real `src/web.mjs`, with a local fake service answering model, image, model-list, and balance requests, so "Test", "Choose", and "Generate a test image" all produce results; data stays in memory. To see the phone layout, resize the browser window to phone width. Changes to styles in `src/web-style.mjs` or theme script in `src/web-glass.mjs` appear after refreshing without restarting (changes to `src/web-client.mjs` require a restart).
 
@@ -29,6 +33,7 @@ E2E_PROVIDER=deepseek E2E_KEY=your-key E2E_WEB_SEARCH=1 node e2e.mjs "what tech 
 Directory:
 
 ```
+src/chat.mjs         Shared tool fallback, search routing, image generation and retrieval for both runtimes
 src/main.mjs          Chat script: parse Siri request → ask model → (generate image) → build Siri response
 src/account.mjs       Account-info script: build account name
 src/serve-image.mjs   Local image script: return stored image

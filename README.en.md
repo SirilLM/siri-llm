@@ -59,7 +59,9 @@ Scripts use the WebView engine, requiring Shadowrocket 2.2.78 or later.
 
 Surge and Stash scripts update once a day by default. To use a new version immediately, update manually in the app.
 
-See [Usage](docs/USAGE.en.md) for parameters, image generation, custom providers, etc.; see [Development](docs/DEVELOPMENT.en.md) to build it yourself.
+See [Usage](docs/USAGE.en.md) for parameters, image generation, custom providers, etc. See [Development](docs/DEVELOPMENT.en.md) to build it yourself.
+
+[Streaming](docs/STREAMING.md) is off by default. Enable it only for a Worker you trust. It receives provider keys, prompts, messages, images and the session key with each applicable request.
 
 > Verified on real devices: text answers and Visual Intelligence on Surge and Loon; follow-up chat and Gemini image generation syntax were tested by [@Rabbit-Spec](https://github.com/Rabbit-Spec) on iOS and Mac; Quantumult X remote rewrite import was tested by [@macdaox](https://github.com/macdaox) on a real device.
 > Shadowrocket has no official module documentation; the implementation is based on official changelogs and the configuration [@lijedi](https://github.com/lijedi) got working on a real device. [@find-deer-by-dust](https://github.com/find-deer-by-dust) tested it on 2.2.93 and iOS 27.3: Siri conversation, Writing Tools, Visual Intelligence, the settings-page account name, image generation, and custom prompts were all taken over, and DeepSeek balance and web search work.
@@ -74,7 +76,7 @@ It is not affiliated with Qwen or its affiliates; any consequences of use are bo
 
 [MIT license](LICENSE)
 
-Bundles [@nsnanocat/util](https://github.com/NSNanoCat/util) (Apache-2.0); see [NOTICE](NOTICE).
+Bundles [@nsnanocat/util](https://github.com/NSNanoCat/util) (Apache-2.0) and [fflate](https://github.com/101arrowz/fflate) (MIT). See [NOTICE](NOTICE).
 
 ## Acknowledgments
 

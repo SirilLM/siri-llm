@@ -4,3 +4,8 @@ siri-llm 的脚本里打包了下面的第三方代码。
 作者：VirgilClyne（NSNanoCat）
 许可：Apache License 2.0，全文见 licenses/NSNanoCat-util.txt
 来源：https://github.com/NSNanoCat/util
+
+fflate 0.8.4
+作者：Arjun Barrett
+许可：MIT，全文见 licenses/fflate.txt
+来源：https://github.com/101arrowz/fflate

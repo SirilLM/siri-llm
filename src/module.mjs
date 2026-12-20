@@ -10,11 +10,14 @@ const HOSTS = [SIRI_HOST, OAUTH_HOST, IMAGE_HOST];
 const ENTRY_URL = `https://${OAUTH_HOST}${ENTRY_PATH}`;
 const PANEL_TIMEOUT = 30;
 
-/** 四个拦截点。body 是要读的请求体上限（字节），binary 是返回字节，timeout 单位秒，logOnly 是只要日志等级一个参数，wait 是 Quantumult X 要等请求体到齐，tag 是 Loon 里显示的名字 */
+/** 图片脚本只需要日志等级与流式转发参数（本地找不到图时可转发到 Worker 缓存） */
+export const IMAGE_ARGS = ["LogLevel", "EnableStream", "StreamURL", "StreamToken"];
+
+/** 四个拦截点。body 是要读的请求体上限（字节），binary 是返回字节，timeout 单位秒，args 限定参数子集，wait 是 Quantumult X 要等请求体到齐，tag 是 Loon 里显示的名字 */
 const HOOKS = [
 	{ name: "request", pattern: PATTERNS.request, body: 4194304, timeout: 120, wait: true, tag: "Siri 对话" },
 	{ name: "account", pattern: PATTERNS.account, timeout: 30, tag: "账号名" },
-	{ name: "image", pattern: PATTERNS.image, binary: true, timeout: 30, logOnly: true, tag: "本地图片" },
+	{ name: "image", pattern: PATTERNS.image, binary: true, timeout: 30, args: IMAGE_ARGS, tag: "本地图片" },
 	{ name: "web", pattern: PATTERNS.web, body: 262144, timeout: 70, wait: true, tag: "设置面板" },
 ];
 
@@ -40,11 +43,12 @@ export function renderModule({ version, date, scriptBase = "" }) {
 	const at = scriptUrl(scriptBase);
 	const icon = iconUrl(scriptBase);
 	const argument = ARGUMENTS.map(({ name }) => `${name}="{{{${name}}}}"`).join("&");
+	const argsOf = list => list.map(name => `${name}="{{{${name}}}}"`).join("&");
 	const defaults = ARGUMENTS.map(({ name, value }) => `${name}:"${value}"`).join(",");
 	const descriptions = ARGUMENTS.map(({ name, desc }) => `${name}: ${desc.join("\\n")}`).join("\\n\\n");
-	const scripts = HOOKS.map(({ name, pattern, body, binary, timeout, logOnly }) => {
+	const scripts = HOOKS.map(({ name, pattern, body, binary, timeout, args }) => {
 		const options = ["type=http-request", `pattern=${pattern}`, ...(body ? ["requires-body=1", `max-size=${body}`] : []), ...(binary ? ["binary-body-mode=1"] : []), `timeout=${timeout}`, "engine=webview", `script-path=${at(name)}`];
-		return `SiriLLM.${name} = ${options.join(", ")}, argument=${logOnly ? 'LogLevel="{{{LogLevel}}}"' : argument}`;
+		return `SiriLLM.${name} = ${options.join(", ")}, argument=${args ? argsOf(args) : argument}`;
 	});
 	return [
 		`#!name = ${NAME}`,
@@ -92,8 +96,8 @@ export function renderLoon({ date, scriptBase = "" }) {
 	const at = scriptUrl(scriptBase);
 	const icon = iconUrl(scriptBase);
 	const names = ARGUMENTS.map(({ name }) => name);
-	const scripts = HOOKS.map(({ name, pattern, body, binary, timeout, logOnly, tag }) => {
-		const options = [`script-path=${at(name)}`, ...(body ? ["requires-body=true"] : []), ...(binary ? ["binary-body-mode=true"] : []), `timeout=${timeout}`, `tag=${tag}`, `argument={${logOnly ? "LogLevel" : names.join(",")}}`];
+	const scripts = HOOKS.map(({ name, pattern, body, binary, timeout, args, tag }) => {
+		const options = [`script-path=${at(name)}`, ...(body ? ["requires-body=true"] : []), ...(binary ? ["binary-body-mode=true"] : []), `timeout=${timeout}`, `tag=${tag}`, `argument={${(args ?? names).join(",")}}`];
 		return `http-request ${pattern} ${options.join(", ")}`;
 	});
 	return [
@@ -168,14 +172,14 @@ export function renderStash({ version, date, scriptBase = "" }) {
 	const at = scriptUrl(scriptBase);
 	const icon = iconUrl(scriptBase);
 	const names = ARGUMENTS.map(({ name }) => name);
-	const scripts = HOOKS.flatMap(({ name, pattern, body, binary, timeout, logOnly }) => [
+	const scripts = HOOKS.flatMap(({ name, pattern, body, binary, timeout, args }) => [
 		`    - match: ${yamlText(pattern)}`,
 		`      name: SiriLLM.${name}`,
 		"      type: request",
 		...(body ? ["      require-body: true", `      max-size: ${body}`] : []),
 		...(binary ? ["      binary-mode: true"] : []),
 		`      timeout: ${timeout}`,
-		`      argument: ${stashJson(logOnly ? ["LogLevel"] : names)}`,
+		`      argument: ${stashJson(args ?? names)}`,
 	]);
 	const providers = [...HOOKS.map(({ name }) => name), "panel"].flatMap(name => [`  SiriLLM.${name}:`, `    url: ${at(name)}`, "    interval: 86400"]);
 	return [

@@ -7,8 +7,12 @@
 ```bash
 npm test                         # 全部测试（不会访问外网）
 npm run build                    # 打包脚本并生成五个工具的配置
+npm run build:worker             # 打包单文件 Cloudflare Worker（worker/dist/cloudflare-worker.js）
 npm run dev                      # 在电脑上预览设置面板
+STREAM_TOKEN=... npm run worker:dev  # 本地运行流式 Worker（127.0.0.1:8787）
 ```
+
+面板内嵌的 Cloudflare Worker 和手动部署文件都由 worker/build.mjs 从源码生成。构建时用 Node 压缩网页脚本、样式和 Worker，代理脚本通过 fflate 按需解压。部署测试会逐字节核对上传内容。
 
 `npm run dev` 之后打开 <http://localhost:5191/>（需要 Node 22.2 以上）。它把浏览器的请求交给真正的 `src/web.mjs`，模型、画图、模型列表、余额由一个本地的假服务代答，所以「测试」「选择」「画一张试试」都有结果；数据只存在内存里。看手机上的效果，把浏览器窗口调成手机宽度即可。改了 `src/web-style.mjs` 里的样式或 `src/web-glass.mjs` 里的主题脚本，刷新页面就能看到，不用重启（改 `src/web-client.mjs` 要重启）。
 
@@ -29,6 +33,7 @@ E2E_PROVIDER=deepseek E2E_KEY=你的密钥 E2E_WEB_SEARCH=1 node e2e.mjs "今天
 目录：
 
 ```
+src/chat.mjs         本地与 Worker 共用的对话流程，含工具降级、联网路由、绘图与取回
 src/main.mjs         对话脚本：解析 Siri 请求 → 问模型 → （画图）→ 生成 Siri 响应
 src/account.mjs      账号信息脚本：生成账号名
 src/serve-image.mjs  本地图片脚本：返回存好的图片

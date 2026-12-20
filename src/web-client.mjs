@@ -35,7 +35,7 @@ export function client(boot) {
 	let saving = false;
 	let toastTimer = 0;
 	/** 只属于界面的临时状态 */
-	const ui = { page: "overview", open: {}, promptMode: {}, modelMeta: { chat: null, image: null }, testText: "", testResult: null, testBusy: false, drawText: "", drawResult: null, drawBusy: false, balanceBusy: false, sheet: null };
+	const ui = { page: "overview", open: {}, promptMode: {}, modelMeta: { chat: null, image: null }, testText: "", testResult: null, testBusy: false, drawText: "", drawResult: null, drawBusy: false, streamResult: null, streamBusy: false, balanceBusy: false, sheet: null };
 
 	/** 要当成元素属性（而不是网页标签属性）来设置的几项，它们的当前值和用户的操作有关 */
 	const LIVE = new Set(["value", "disabled", "selected"]);
@@ -231,6 +231,7 @@ export function client(boot) {
 	const textRow = ({ title, name, placeholder, numeric, after, onedit }) => {
 		const input = h("input", {
 			type: "text",
+			class: isSecret(name) && "secret",
 			value: val(name),
 			placeholder,
 			autocomplete: "off",
@@ -247,45 +248,38 @@ export function client(boot) {
 		return row(h("span", { class: "label", onclick: () => input.focus() }, title), input, after);
 	};
 
-	/** 密钥输入框：已保存的密钥只显示遮住的样子，留空表示不改；输入的内容在界面上用圆点遮住 */
-	const secretRow = (title, item) => {
-		const name = keyName(item);
+	/** 通用秘密输入框（密钥、流式令牌）：已保存只显示遮住的样子，留空表示不改 */
+	const secretInputRow = (title, name, blank) => {
 		const info = view.secrets[name];
 		const clearing = Object.hasOwn(draft, name) && draft[name] === "";
-		let hint = keyOptional(item) ? "没有可以留空" : "必填";
+		let hint = blank;
 		if (info) hint = "已填写" + (info.hint ? " " + info.hint : "");
 		if (clearing) hint = "保存后会清除";
-		const input = h("input", {
-			type: "text",
-			class: "secret",
-			value: Object.hasOwn(draft, name) ? draft[name] : "",
-			placeholder: hint,
-			autocomplete: "off",
-			autocapitalize: "off",
-			autocorrect: "off",
-			spellcheck: "false",
-			enterkeyhint: "done",
-			oninput: () => edit(name, input.value),
-		});
-		return row(h("span", { class: "label", onclick: () => input.focus() }, title), input);
+		return textRow({ title, name, placeholder: hint });
 	};
 
-	/** 「清除密钥」按钮：只在这把密钥已经保存、而且这次还没动它的时候出现 */
-	const clearKeyRow = (item, cardId) =>
-		view.secrets[keyName(item)] && !Object.hasOwn(draft, keyName(item))
+	/** 密钥输入框：已保存的密钥只显示遮住的样子，留空表示不改；输入的内容在界面上用圆点遮住 */
+	const secretRow = (title, item) => secretInputRow(title, keyName(item), keyOptional(item) ? "没有可以留空" : "必填");
+
+	/** 清除秘密项按钮 */
+	const clearSecretRow = (name, text, cardId) =>
+		view.secrets[name] && !Object.hasOwn(draft, name)
 			? actionRow(
 					button({
-						text: "清除密钥",
+						text,
 						small: true,
 						danger: true,
 						onclick: () => {
-							draft[keyName(item)] = "";
+							draft[name] = "";
 							syncBar();
 							renderOne(cardId);
 						},
 					}),
 				)
 			: null;
+
+	/** 「清除密钥」按钮：只在这把密钥已经保存、而且这次还没动它的时候出现 */
+	const clearKeyRow = (item, cardId) => clearSecretRow(keyName(item), "清除密钥", cardId);
 
 	/** 下拉选择：点一下弹出系统自带的选择器 */
 	const selectRow = ({ title, name, options, fallback, after, intercept }) => {
@@ -371,6 +365,7 @@ export function client(boot) {
 		if (status.balanceSupported) rows.push(row(label("余额"), h("span", { class: "value" }, ui.balanceBusy ? "查询中……" : status.balance || "查不到"), linkButton("刷新", refreshBalance)));
 		rows.push(staticRow("设置页账号名", status.accountName));
 		rows.push(staticRow("绘图", config.image ? (config.image.ok ? config.image.label + SEP + config.image.model : config.image.error) : "未启用", config.image && !config.image.ok ? "bad" : ""));
+		if (config.stream?.enabled) rows.push(staticRow("流式", "已开启", "good"));
 		if (status.test) rows.push(staticRow("最近测试", status.test, status.testOk ? "good" : "bad"));
 		return card(
 			{},
@@ -409,13 +404,13 @@ export function client(boot) {
 	const logRow = entry => {
 		const tone = entry.pass ? "muted" : entry.ok ? "good" : "bad";
 		const name = featureName(entry.feature) + (entry.kind === "image" ? SEP + "绘图" : "");
-		const detail = entry.pass ? [entry.when, "原样交给千问"] : [entry.when, entry.seconds, entry.chars ? entry.chars + " 字" : "", entry.model];
+		const detail = entry.pass ? [entry.when, "原样交给千问"] : entry.stream ? [entry.when, "流式转发", entry.model] : [entry.when, entry.seconds, entry.chars ? entry.chars + " 字" : "", entry.model];
 		return h(
 			"div",
 			{ class: "row log" },
 			chip(FEATURE_ICON[entry.feature] || "message", tone),
 			grow(h("p", { class: "l1" }, name), h("p", { class: "l2" }, detail.filter(Boolean).join(SEP)), entry.error ? h("p", { class: "err" }, entry.error) : null),
-			badge(entry.pass ? "放行" : entry.ok ? "成功" : "失败", tone),
+			badge(entry.pass ? "放行" : entry.stream ? "流式" : entry.ok ? "成功" : "失败", tone),
 		);
 	};
 
@@ -697,7 +692,8 @@ export function client(boot) {
 				rows.push(selectRow({ title: "绘图协议", name: "ImageProtocol", options: [{ value: "sync", label: "同步" }, { value: "sub2api", label: "异步 · Sub2API" }], after: renderPage }));
 				if (val("ImageProtocol") === "sub2api") {
 					rows.push(selectRow({ title: "自动轮询", name: "ImageWait", options: ["0", "10", "20", "40"].map(value => ({ value, label: value === "0" ? "仅提交" : value + " 秒" })), after: renderPage }));
-					rows.push(h("p", { class: "hint" }, "提交后可说「查看刚才的图片」。仅保留最近 5 个任务，最长 24 小时。"));
+					rows.push(h("p", { class: "hint" }, "提交后可说「查看刚才的图片」。本机存 5 个任务，流式存最新 1 个，最长 24 小时。"));
+					if (view.config.stream?.enabled) rows.push(actionRow(linkButton("取回流式任务", () => runDraw(undefined, true))));
 					for (const task of view.imageTasks ?? []) {
 						const state = { completed: "已完成", processing: "已提交", failed: "已失败" }[task.status];
 						rows.push(row(grow(new Date(task.created).toLocaleString() + SEP + state), task.status === "failed" ? null : linkButton("取回", () => runDraw(task.id))));
@@ -862,6 +858,29 @@ export function client(boot) {
 
 	// ---------- 设置页 ----------
 
+	const streamCard = () => {
+		const title = "流式输出";
+		if (tool === "Quantumult X") return card({ title, hint: "Quantumult X 仅支持本地非流式" });
+		const on = val("EnableStream") === "1";
+		const action = switchControl(on, "启用流式输出", next => {
+			if (next && (!val("StreamURL").trim() || !(draft.StreamToken ?? view.secrets.StreamToken))) return toast("请填服务地址和访问令牌", "bad");
+			edit("EnableStream", next ? "1" : "0");
+			renderOne("stream");
+		});
+		const res = ui.streamResult;
+		const rows = [
+			textRow({ title: "服务地址", name: "StreamURL", placeholder: "https://your-worker.workers.dev" }),
+			secretInputRow("访问令牌", "StreamToken", "必填"),
+			clearSecretRow("StreamToken", "清除令牌", "stream"),
+			actionRow(button({ text: "一键部署到 Cloudflare", primary: true, onclick: openCloudflareDeploy }), button({ text: "测试流式", busy: ui.streamBusy, onclick: runStreamTest })),
+		];
+		if (res) {
+			const meta = [res.ok ? "连通" : "失败", res.ms && seconds(res.ms), res.region && "节点 " + res.region, res.storage && "存储 " + res.storage].filter(Boolean).join(SEP);
+			rows.push(resultRow({ ok: res.ok, meta, body: res.ok ? res.warning || "连通正常" : res.error }));
+		}
+		return card({ title, action, hint: "保存配置后自动测试，通过才开启" }, list(rows), foot("仅使用可信 Worker。流式请求会发送模型密钥、提示词、消息、图片和会话密钥。"));
+	};
+
 	const generalCard = () => {
 		const levels = [
 			["OFF", "关闭"],
@@ -935,10 +954,10 @@ export function client(boot) {
 		{ id: "models", label: "模型", glyph: "cpu", cards: ["model", "search", "test", "image"] },
 		{ id: "prompts", label: "提示词", glyph: "text", cards: ["prompt:SystemPrompt", "prompt:ComposePrompt", "prompt:VisionPrompt"] },
 		{ id: "features", label: "接管", glyph: "toggle", cards: ["intro", "feature:vision", "feature:compose", "feature:chat", "feature:account"] },
-		{ id: "settings", label: "设置", glyph: "sliders", cards: ["look", "general", "maintenance", "about"] },
+		{ id: "settings", label: "设置", glyph: "sliders", cards: ["look", "stream", "general", "maintenance", "about"] },
 	];
 
-	const BUILDERS = { hero: heroCard, stats: statsCard, takeover: takeoverCard, history: historyCard, model: modelCard, search: searchCard, test: testCard, image: imageCard, intro: introCard, look: lookCard, general: generalCard, maintenance: maintenanceCard, about: aboutCard };
+	const BUILDERS = { hero: heroCard, stats: statsCard, takeover: takeoverCard, history: historyCard, model: modelCard, search: searchCard, test: testCard, image: imageCard, intro: introCard, look: lookCard, stream: streamCard, general: generalCard, maintenance: maintenanceCard, about: aboutCard };
 
 	/** 按 id 生成一张卡片 */
 	const build = id => {
@@ -1062,6 +1081,7 @@ export function client(boot) {
 		syncBar();
 		// 只在用户改了绘图模型、服务商或强度时，才把清理的空值保存到面板设置。
 		const imageChanged = ["ImageProvider", "ImageModel", "ImageThinkingLevel"].some(name => Object.hasOwn(draft, name));
+		const before = { ...draft };
 		const result = await api("save", { set: imageChanged ? draftWithImageThinking() : draft });
 		saving = false;
 		if (!result.ok) {
@@ -1069,8 +1089,9 @@ export function client(boot) {
 			return toast(result.error, "bad");
 		}
 		view = result;
-		draft = {};
+		for (const name in before) if (draft[name] === before[name]) delete draft[name];
 		ui.promptMode = {};
+		ui.streamResult = result.streamCheck;
 		renderAll();
 		syncBar();
 		toast("已保存");
@@ -1126,15 +1147,24 @@ export function client(boot) {
 		reloadStatus();
 	}
 
-	async function runDraw(taskId) {
+	async function runDraw(taskId, streamTask) {
 		if (ui.drawBusy) return;
 		ui.drawBusy = true;
 		ui.drawResult = null;
 		renderOne("image");
-		ui.drawResult = await api("draw", { values: draftWithImageThinking(), prompt: ui.drawText, taskId });
+		ui.drawResult = await api("draw", { values: draftWithImageThinking(), prompt: ui.drawText, taskId, streamTask });
 		if (ui.drawResult.tasks) view.imageTasks = ui.drawResult.tasks;
 		ui.drawBusy = false;
 		renderOne("image");
+	}
+
+	async function runStreamTest() {
+		ui.streamBusy = true;
+		ui.streamResult = null;
+		renderOne("stream");
+		ui.streamResult = await api("stream-test", { values: draft });
+		ui.streamBusy = false;
+		renderOne("stream");
 	}
 
 	async function clearStats() {
@@ -1261,6 +1291,49 @@ export function client(boot) {
 		renderOne(target === "image" ? "image" : "model");
 		body.replaceChildren(search, items);
 		fill();
+	}
+
+	function openCloudflareDeploy() {
+		const body = openSheet("一键部署到 Cloudflare");
+		ui.sheet = body;
+		const saved = view.secrets.CloudflareToken;
+		const input = (placeholder, cls) => h("input", { type: "text", class: cls, placeholder, autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+		const token = input(saved ? "已填写 " + saved.hint : "粘贴 Cloudflare API 令牌", "secret");
+		const account = input("留空自动获取");
+		const status = h("div");
+		const clear = saved && button({ text: "清除 CF 令牌", danger: true, small: true, onclick: async () => {
+			const res = await api("stream-deploy", { clearToken: true });
+			if (!res.ok) return toast(res.error);
+			view = res.view;
+			openCloudflareDeploy();
+		} });
+		const run = button({ text: "开始部署并测试", primary: true, onclick: async () => {
+			run.disabled = true;
+			if (clear) clear.disabled = true;
+			status.replaceChildren(wait("部署并测试中……"));
+			const res = await api("stream-deploy", { cfToken: token.value, accountId: account.value, values: draft });
+			if (ui.sheet !== body) return;
+			ui.streamResult = res.streamCheck || res;
+			if (!res.ok) {
+				run.disabled = false;
+				if (clear) clear.disabled = false;
+				renderOne("stream");
+				return status.replaceChildren(resultRow({ ok: false, meta: "部署失败", body: res.error }));
+			}
+			view = res.view;
+			for (const name of ["StreamURL", "StreamToken", "EnableStream"]) delete draft[name];
+			closeSheet();
+			renderAll();
+			syncBar();
+			toast(res.streamCheck.ok ? "已部署并通过测试，已自动开启" : "已部署，测试未通过（未开启）");
+		} });
+		body.append(
+			foot("选择 Edit Cloudflare Workers，仅授权目标账号。部署令牌会保存在本机，可留空更新或清除。"),
+			list([
+				row(h("a", { class: "link", href: "https://dash.cloudflare.com/profile/api-tokens", target: "_blank", rel: "noopener noreferrer" }, "创建 Cloudflare 令牌")),
+				row(label("CF 令牌"), token), clear && actionRow(clear), row(label("Account ID"), account), actionRow(run),
+			]), status,
+		);
 	}
 
 	/** 添加服务商：弹出模板列表，点一个就照它新建一份自定义服务商（还只是草稿，点「保存」才写入） */

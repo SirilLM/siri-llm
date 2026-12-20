@@ -1,11 +1,11 @@
 import { secondsLeft } from "./budget.mjs";
 import { Storage, fetch, wait } from "./deps.mjs";
 import { buildImageRequest, readImageResult, parseImageResponse } from "./image.mjs";
-import { UpstreamError, apiRoot } from "./llm.mjs";
+import { UpstreamError, apiRoot, fetchWithRetry } from "./llm.mjs";
 
 const KEY = "SiriLLMImageTasks";
-const DAY = 86400000;
-const validId = id => typeof id === "string" && /^[A-Za-z0-9_-]{1,160}$/.test(id);
+export const TASK_TTL_MS = 86400000;
+export const validTaskId = id => typeof id === "string" && /^[A-Za-z0-9_-]{1,160}$/.test(id);
 
 // 适配器负责路径和任务响应。只从本地配置拼查询地址，不向上游返回的查询链接转发密钥。
 const protocols = {
@@ -22,7 +22,7 @@ const protocols = {
 			if (status === 404) throw new UpstreamError("请确认服务端已开启异步绘图，且任务未过期。");
 			if (status < 200 || status >= 300) throw new UpstreamError("异步绘图接口返回 HTTP " + status);
 			const data = JSON.parse(body);
-			if (!validId(data?.task_id)) throw new UpstreamError("异步绘图没有返回有效任务号。");
+			if (!validTaskId(data?.task_id)) throw new UpstreamError("异步绘图没有返回有效任务号。");
 			const id = data.task_id;
 			if (data.status === "failed") return { id, status: "failed" };
 			if (data.status === "completed") return { id, status: "completed", result: parseImageResponse(200, JSON.stringify(data.result ?? {})) };
@@ -34,16 +34,17 @@ const protocols = {
 
 const records = () => {
 	const list = Storage.getItem(KEY, []);
-	return Array.isArray(list) ? list.filter(t => validId(t?.id) && Date.now() - t.created < DAY) : [];
+	return Array.isArray(list) ? list.filter(t => validTaskId(t?.id) && Date.now() - t.created < TASK_TTL_MS) : [];
 };
+export const taskScope = image => [image.provider, apiRoot(image.baseURL), image.protocol];
 const matches = (task, image) => task.provider === image.provider && task.root === apiRoot(image.baseURL) && task.protocol === image.protocol;
 export function imageTasks(image) {
 	if (!image?.protocol) return [];
 	return records().filter(t => matches(t, image)).map(({ id, created, status }) => ({ id, created, status }));
 }
 
-function remember(image, task, created) {
-	const record = { provider: image.provider, root: apiRoot(image.baseURL), protocol: image.protocol, id: task.id, created, status: task.status };
+function remember(image, task) {
+	const record = { provider: image.provider, root: apiRoot(image.baseURL), protocol: image.protocol, id: task.id, created: task.created, status: task.status };
 	const list = records().filter(t => !(matches(t, image) && t.id === task.id));
 	list.push(record);
 	list.sort((a, b) => b.created - a.created);
@@ -55,24 +56,30 @@ const queryPattern = new RegExp("^(?:请)?(?:查看|取回|看看)(?:刚才|上�
 export const isImageQuery = text => queryPattern.test(text);
 
 // 提交最多一次。只有取得任务号后才轮询；查询和下载失败都允许稍后重取。
-export async function runImageTask(image, { prompt, images, id, timeout, policy }) {
+export async function runImageTask(image, options) {
+	const { id } = options;
+	const existing = id === undefined ? options.existing : imageTasks(image).find(t => t.id === id);
+	if (id !== undefined && !existing) throw new UpstreamError("当前绘图服务没有这条任务，可能已过期。");
+	const save = task => remember(image, task);
+	return processImageTask(image, { ...options, existing, request: fetch, download: fetchWithRetry, save, update: save });
+}
+
+export async function processImageTask(image, { prompt, images, timeout, policy, existing, request, download = request, save, update }) {
 	const adapter = Object.hasOwn(protocols, image.protocol) && protocols[image.protocol];
 	if (!adapter) throw new UpstreamError("未开启异步绘图。");
 	const start = Date.now();
 	const left = () => secondsLeft(start, timeout);
-	const send = async (request, limit = left()) => {
-		const response = await fetch({ ...request, timeout: Math.max(1, Math.min(left(), limit)), ...(policy && { policy }) });
+	const send = async (payload, limit = left()) => {
+		const response = await request({ ...payload, timeout: Math.max(1, Math.min(left(), limit)), ...(policy && { policy }) });
 		return adapter.parse(response);
 	};
-	const existing = id === undefined ? null : imageTasks(image).find(t => t.id === id);
-	if (id !== undefined && !existing) throw new UpstreamError("当前绘图服务没有这条任务，可能已过期。");
 	const created = existing?.created ?? start;
 	let task = existing;
 	if (!task) {
-		const request = adapter.submit(buildImageRequest(image, prompt, images));
+		const payload = adapter.submit(buildImageRequest(image, prompt, images));
 		images = null;
-		task = await send(request);
-		remember(image, task, created);
+		task = await send(payload);
+		await save({ id: task.id, status: task.status, created });
 	}
 	const until = Date.now() + image.pollSeconds * 1000;
 	let queryNow = !!existing;
@@ -80,7 +87,7 @@ export async function runImageTask(image, { prompt, images, id, timeout, policy 
 		if (task.status === "failed") throw new UpstreamError("异步绘图失败，请查看服务端任务记录。");
 		if (task.result) {
 			if (left() < 1) return null;
-			return readImageResult(task.result, { timeout: left(), policy });
+			return readImageResult(task.result, { timeout: left(), policy, request: download });
 		}
 		if (!queryNow) {
 			if (Date.now() + 2000 > until || left() < 4) return null;
@@ -91,7 +98,7 @@ export async function runImageTask(image, { prompt, images, id, timeout, policy 
 		const remaining = Math.ceil((until - Date.now()) / 1000);
 		const next = await send(adapter.query(image, task.id), existing && !image.pollSeconds ? left() : Math.max(1, remaining));
 		if (next.id !== task.id) throw new UpstreamError("绘图任务号不匹配。");
-		if (next.status !== task.status) remember(image, next, created);
+		if (next.status !== task.status) await update?.({ id: next.id, status: next.status, created });
 		task = next;
 	}
 }

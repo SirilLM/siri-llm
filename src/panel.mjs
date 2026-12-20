@@ -4,6 +4,7 @@ import { time } from "./deps.mjs";
 import { complete, log, setLogLevel } from "./log.mjs";
 import { loadArgs } from "./settings.mjs";
 import { readState, recordTest } from "./state.mjs";
+import { canStream, hostOf } from "./stream.mjs";
 import { testModel } from "./test-model.mjs";
 
 const TITLE = "Siri 大模型";
@@ -24,17 +25,18 @@ const row = (label, value) => `${label}  ${value}`;
  * @param {string[]} extras 成功时附加的内容（字数、类型等）
  * @returns {string} 一行文字
  */
-const outcomeLine = (item, extras) => [item.ok ? "成功" : "失败", stamp(item.t), seconds(item.ms), ...(item.ok ? extras : [item.error ?? "未知原因"])].join(SEPARATOR);
+const outcomeLine = (item, extras) => [item.stream ? "流式" : item.ok ? "成功" : "失败", stamp(item.t), ...(typeof item.ms === "number" ? [seconds(item.ms)] : []), ...(item.ok ? extras : [item.error ?? "未知原因"])].join(SEPARATOR);
 
 /**
  * 最近一次 Siri 请求的说明；用的不是当前这家服务商时，末尾标出是哪一家。
- * @param {{ok:boolean,kind:string,t:number,ms:number,chars:number,error?:string,provider?:string,label?:string}} last 最近一次请求的记录
+ * @param {{ok:boolean,kind:string,t:number,ms?:number,chars:number,stream?:boolean,error?:string,provider?:string,label?:string}} last 最近一次请求的记录
  * @param {{provider?:string}} cfg resolveConfig 的结果
  * @returns {string} 一行文字
  */
 export function describeLast(last, cfg) {
 	const from = last.provider && last.provider !== cfg.provider ? `${SEPARATOR}${last.label}` : "";
-	return outcomeLine(last, last.kind === "image" ? ["绘图"] : [...(TAGS[last.feature] ? [TAGS[last.feature]] : []), `${last.chars} 字`]) + from;
+	const extras = last.stream ? (TAGS[last.feature] ? [TAGS[last.feature]] : []) : last.kind === "image" ? ["绘图"] : [...(TAGS[last.feature] ? [TAGS[last.feature]] : []), `${last.chars} 字`];
+	return outcomeLine(last, extras) + from;
 }
 
 /**
@@ -77,6 +79,7 @@ export function renderPanel(cfg, state, balance) {
 		rows.push(row("密钥", cfg.key ? maskKey(cfg.key) : "未填（自己搭的中转可以不填）"));
 		if (balance) rows.push(row("余额", balance));
 		rows.push(row("绘图", imageLine(cfg.image)));
+		if (canStream(cfg)) rows.push(row("流式", hostOf(cfg.stream.url)));
 	} else {
 		rows.push(row("提示", cfg.error));
 	}
@@ -124,6 +127,7 @@ export const describeEntry = entry => ({
 	feature: entry.feature ?? "chat",
 	pass: entry.pass === true,
 	ok: entry.ok === true,
+	...(entry.stream && { stream: true }),
 	kind: entry.kind ?? "text",
 	seconds: typeof entry.ms === "number" ? seconds(entry.ms) : "",
 	chars: entry.chars ?? 0,

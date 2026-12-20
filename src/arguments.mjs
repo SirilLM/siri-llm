@@ -22,7 +22,8 @@ export const ON_OFF = ["1", "0"];
  * Surge 的 #!arguments、#!arguments-desc，Loon 的 [Argument]，Stash 的 arguments，还有各脚本的 argument 都由它生成，不会和代码对不上。
  * options 是只能从几个值里选的参数（Loon 里做成下拉，Stash 里做成单选列表或开关）。
  */
-export const ARGUMENTS = [
+// 面板只使用名称和默认值，构建时剔除配置文件专用的说明与选项。
+export const ARGUMENTS = typeof __SIRI_FIELDS__ === "string" ? JSON.parse(__SIRI_FIELDS__) : [
 	{
 		name: "Provider",
 		value: DEFAULT_PROVIDER,
@@ -50,6 +51,9 @@ export const ARGUMENTS = [
 	{ name: "MaxTokens", value: "", desc: ["[通用] 回答最多多少 token", "留空由服务商决定（Claude 默认 16000）。"] },
 	{ name: "Timeout", value: "60", desc: ["[通用] 最多等多少秒", "要等模型写完才会显示，画图更慢。", "范围 10 到 110，默认 60。"] },
 	{ name: "Policy", value: "", desc: ["[通用] 请求模型时走哪个策略", "留空按你的规则自动选。", "连不上时，填你的代理策略组名称。"] },
+	{ name: "EnableStream", value: "0", options: ON_OFF, desc: ["[流式] 启用流式输出", "    ├ 1: 流式请求会将模型密钥、提示词和消息发送给自建 Worker", "    └ 0: 走本地非流式（默认）"] },
+	{ name: "StreamURL", value: "", desc: ["[流式] 流式服务地址", "请填自己信任的 HTTPS 地址，留空走本地。"] },
+	{ name: "StreamToken", value: "", desc: ["[流式] 流式访问令牌", "启用流式必填，与 Worker 的 STREAM_TOKEN 一致。"] },
 	{
 		name: "AccountText",
 		value: DEFAULT_ACCOUNT_TEXT,

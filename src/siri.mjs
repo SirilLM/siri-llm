@@ -232,7 +232,7 @@ export const newSessionId = (uuid = randomUUID) => `sess_${uuid()}`;
  * @param {{continueUrl:string,now:()=>number,uuid:()=>string,session?:{id:string,resumed:boolean}}} options 继续对话的网址，可注入的时间 / ID 函数，以及会话（不给就新建一个）
  * @returns {{opening:()=>string,closing:(output:object[],model:string)=>string}} 开头和结尾的 SSE 文本
  */
-function envelope({ continueUrl, now, uuid, session }) {
+export function createSiriEnvelope({ continueUrl, now = () => Math.floor(Date.now() / 1000), uuid = randomUUID, session }) {
 	const sessionId = session?.id ?? newSessionId(uuid);
 	const responseId = `resp_${uuid().replaceAll("-", "")}`;
 	const choiceId = `choice_${uuid()}`;
@@ -247,6 +247,9 @@ function envelope({ continueUrl, now, uuid, session }) {
 			object: "session",
 		});
 	return {
+		sessionId,
+		responseId,
+		choiceId,
 		opening: () =>
 			(session?.resumed ? "" : created()) +
 			frame(E.responseCreated, { notices: [], session_id: sessionId, created_at: createdAt, model: SIRI_MODEL_ID, id: responseId, choices: [], object: "session.response" }) +
@@ -266,16 +269,15 @@ function envelope({ continueUrl, now, uuid, session }) {
  * 创建一次文字回答的事件生成器。
  * 正文以「JSON 文本的片段」形式流出：全部 delta 拼起来是 {"content":"…","suggestions":["","",""],"summary":"…"}。
  * 写作工具要的是 {"body":"…","refinements":[…]}：用 contentKey 换掉放正文的键，用 rest 换掉正文之后的其余成员。
- * @param {{continueUrl:string,summary?:string,contentKey?:string,rest?:string,model?:string,session?:{id:string,resumed:boolean},annotations?:object[],now?:()=>number,uuid?:()=>string}} options 参数；
- *   contentKey 是放正文的键（默认 content）；rest 是正文之后的 JSON 成员，以逗号开头（默认是 suggestions 和 summary）；model 是响应结束时的 model 字段（默认 qwenapp-apple-tqa，视觉智能是 qwenapp-apple-vqa-siri）；
- *   session 是这条响应所属的会话（id 是会话号，resumed 为真表示追问、不再发 session.created；不给就新建一个会话）；annotations 是联网引用卡片数组；now/uuid 供测试注入
- * @returns {{start:()=>string,delta:(text:string)=>string,finish:()=>string}} 每个方法返回要写出的 SSE 文本
+ * 支持两种模式：一次性传入 summary / rest / annotations，或在流式结束时通过 finish({ summary, rest, annotations, model }) 补齐。
+ * @param {{continueUrl?:string,summary?:string,contentKey?:string,rest?:string,model?:string,session?:{id:string,resumed:boolean},annotations?:object[],shell?:ReturnType<typeof createSiriEnvelope>,now?:()=>number,uuid?:()=>string}} options 参数
+ * @returns {{start:(options?:{opened?:boolean})=>string,delta:(text:string)=>string,finish:(final?:{summary?:string,rest?:string,annotations?:object[],model?:string})=>string}} 每个方法返回要写出的 SSE 文本
  */
-export function createSiriResponse({ continueUrl, summary, contentKey = "content", rest, model = SIRI_MODEL_ID, session, annotations = [], now = () => Math.floor(Date.now() / 1000), uuid = randomUUID }) {
-	const shell = envelope({ continueUrl, now, uuid, session });
+export function createSiriResponse({ continueUrl, summary, contentKey = "content", rest, model = SIRI_MODEL_ID, session, annotations = [], shell: sharedShell, now = () => Math.floor(Date.now() / 1000), uuid = randomUUID }) {
+	const shell = sharedShell ?? createSiriEnvelope({ continueUrl, now, uuid, session });
 	const head = `{${JSON.stringify(contentKey)}:"`;
-	const members = rest ?? `, "suggestions":["", "", ""], "summary": ${JSON.stringify(summary)}`;
-	const cites = Array.isArray(annotations) ? annotations : [];
+	const membersOf = (s, r) => r ?? `, "suggestions":["", "", ""], "summary": ${JSON.stringify(s)}`;
+	const defaultCites = Array.isArray(annotations) ? annotations : [];
 	let full = "";
 	let started = false;
 	const deltaFrame = fragment => {
@@ -284,8 +286,8 @@ export function createSiriResponse({ continueUrl, summary, contentKey = "content
 	};
 
 	return {
-		/** 开头五个事件（会话、响应、choice、item、空内容） */
-		start: () => shell.opening() + frame(E.itemAdded, { choice_index: 0, item: messageItem([]), index: 0 }) + frame(E.contentAdded, { item_index: 0, choice_index: 0, index: 0, content: text("") }),
+		/** 开头事件（未提前发过外壳时含会话、响应、choice；再发 item、空内容） */
+		start: ({ opened = false } = {}) => (opened ? "" : shell.opening()) + frame(E.itemAdded, { choice_index: 0, item: messageItem([]), index: 0 }) + frame(E.contentAdded, { item_index: 0, choice_index: 0, index: 0, content: text("") }),
 		/** 一段模型输出文本 → 一个 delta 事件 */
 		delta(chunk) {
 			const prefix = started ? "" : head;
@@ -293,8 +295,11 @@ export function createSiriResponse({ continueUrl, summary, contentKey = "content
 			return deltaFrame(prefix + escapeInner(chunk));
 		},
 		/** 补上 JSON 结尾，发出联网引用事件（若有），再依次发出各层 done / completed 事件 */
-		finish() {
-			const tail = `${started ? "" : head}"${members}}`;
+		finish(final = {}) {
+			const tailMembers = membersOf(final.summary !== undefined ? final.summary : summary, final.rest !== undefined ? final.rest : rest);
+			const cites = Array.isArray(final.annotations) ? final.annotations : defaultCites;
+			const finalModel = final.model ?? model;
+			const tail = `${started ? "" : head}"${tailMembers}}`;
 			started = true;
 			const tailFrame = deltaFrame(tail);
 			const citationFrames = cites.map((annotation, index) => frame(E.annotationAdded, { annotation, item_index: 0, choice_index: 0, content_index: 0, index })).join("");
@@ -306,7 +311,7 @@ export function createSiriResponse({ continueUrl, summary, contentKey = "content
 				citationFrames +
 				frame(E.contentDone, { item_index: 0, choice_index: 0, index: 0, content }) +
 				frame(E.itemDone, { choice_index: 0, item: message, index: 0 }) +
-				shell.closing([message], model)
+				shell.closing([message], finalModel)
 			);
 		},
 	};
@@ -335,6 +340,44 @@ export function buildComposeBody({ text: body, refinements, continueUrl, content
 }
 
 /**
+ * 创建一次画图回答的流式事件生成器：可先发出排队 / 生成中进度事件，画完再发图片与说明文字。
+ * @param {{continueUrl?:string,session?:{id:string,resumed:boolean},shell?:ReturnType<typeof createSiriEnvelope>,now?:()=>number,uuid?:()=>string}} options 参数
+ * @returns {{start:()=>string,progress:(prompt:string)=>string,finish:(result:{url:string,width:number,height:number,prompt:string,caption:string,summary:string})=>string}} 事件生成方法
+ */
+export function createSiriImageResponse({ continueUrl, session, shell: sharedShell, now = () => Math.floor(Date.now() / 1000), uuid = randomUUID }) {
+	const shell = sharedShell ?? createSiriEnvelope({ continueUrl, now, uuid, session });
+	const call = (status, fields) => ({ type: "image_generator_call", image_generator_call: { ...fields, status } });
+	return {
+		start: () => shell.opening(),
+		progress: prompt =>
+			frame(E.itemAdded, { choice_index: 0, item: call("completed", { images: [], prompt: "" }), index: 0 }) +
+			frame(E.imageInProgress, { item_index: 0, choice_index: 0, item: call("in_progress", { images: [], prompt: "" }) }) +
+			frame(E.imagePrompt, { item_index: 0, choice_index: 0, prompt }) +
+			frame(E.imageGenerating, { item_index: 0, choice_index: 0, item: call("generating", { images: [], prompt }) }),
+		finish({ url, width, height, prompt, caption, summary }) {
+			const finished = call("completed", { tool_name: "image_generator", images: [{ url }], prompt });
+			const image = { type: "image_generator_image", image_generator_image: { width, prompt, url, height } };
+			const json = JSON.stringify({ content: caption, suggestions: ["", "", ""], summary });
+			const message = messageItem([image, text(json)]);
+			return (
+				frame(E.imageAdded, { item_index: 0, image: { url }, choice_index: 0, index: 0 }) +
+				frame(E.imageCompleted, { item_index: 0, choice_index: 0, item: finished }) +
+				frame(E.itemDone, { choice_index: 0, item: finished, index: 0 }) +
+				frame(E.itemAdded, { choice_index: 0, item: messageItem([]), index: 1 }) +
+				frame(E.contentAdded, { item_index: 1, choice_index: 0, index: 0, content: image }) +
+				frame(E.contentDone, { item_index: 1, choice_index: 0, index: 0, content: image }) +
+				frame(E.contentAdded, { item_index: 1, choice_index: 0, index: 1, content: text("") }) +
+				frame(E.delta, { item_index: 1, choice_index: 0, content_index: 1, delta: json }) +
+				frame(E.valueDone, { item_index: 1, choice_index: 0, content_index: 1, value: json }) +
+				frame(E.contentDone, { item_index: 1, choice_index: 0, index: 1, content: text(json) }) +
+				frame(E.itemDone, { choice_index: 0, item: message, index: 1 }) +
+				shell.closing([finished, message], SIRI_IMAGE_MODEL_ID)
+			);
+		},
+	};
+}
+
+/**
  * 生成画图响应体：第一个 item 是 image_generator_call（排队 → 生成 → 完成的一串事件），
  * 第二个 item 是 assistant 消息，里面先是图片，再是一段文字说明。
  * @param {{url:string,width:number,height:number,prompt:string,caption:string,summary:string,continueUrl:string,session?:{id:string,resumed:boolean},now?:()=>number,uuid?:()=>string}} options
@@ -342,29 +385,6 @@ export function buildComposeBody({ text: body, refinements, continueUrl, content
  * @returns {string} 完整的 SSE 文本
  */
 export function buildSiriImageBody({ url, width, height, prompt, caption, summary, continueUrl, session, now = () => Math.floor(Date.now() / 1000), uuid = randomUUID }) {
-	const shell = envelope({ continueUrl, now, uuid, session });
-	const call = (status, fields) => ({ type: "image_generator_call", image_generator_call: { ...fields, status } });
-	const finished = call("completed", { tool_name: "image_generator", images: [{ url }], prompt });
-	const image = { type: "image_generator_image", image_generator_image: { width, prompt, url, height } };
-	const json = JSON.stringify({ content: caption, suggestions: ["", "", ""], summary });
-	const message = messageItem([image, text(json)]);
-	return (
-		shell.opening() +
-		frame(E.itemAdded, { choice_index: 0, item: call("completed", { images: [], prompt: "" }), index: 0 }) +
-		frame(E.imageInProgress, { item_index: 0, choice_index: 0, item: call("in_progress", { images: [], prompt: "" }) }) +
-		frame(E.imagePrompt, { item_index: 0, choice_index: 0, prompt }) +
-		frame(E.imageGenerating, { item_index: 0, choice_index: 0, item: call("generating", { images: [], prompt }) }) +
-		frame(E.imageAdded, { item_index: 0, image: { url }, choice_index: 0, index: 0 }) +
-		frame(E.imageCompleted, { item_index: 0, choice_index: 0, item: finished }) +
-		frame(E.itemDone, { choice_index: 0, item: finished, index: 0 }) +
-		frame(E.itemAdded, { choice_index: 0, item: messageItem([]), index: 1 }) +
-		frame(E.contentAdded, { item_index: 1, choice_index: 0, index: 0, content: image }) +
-		frame(E.contentDone, { item_index: 1, choice_index: 0, index: 0, content: image }) +
-		frame(E.contentAdded, { item_index: 1, choice_index: 0, index: 1, content: text("") }) +
-		frame(E.delta, { item_index: 1, choice_index: 0, content_index: 1, delta: json }) +
-		frame(E.valueDone, { item_index: 1, choice_index: 0, content_index: 1, value: json }) +
-		frame(E.contentDone, { item_index: 1, choice_index: 0, index: 1, content: text(json) }) +
-		frame(E.itemDone, { choice_index: 0, item: message, index: 1 }) +
-		shell.closing([finished, message], SIRI_IMAGE_MODEL_ID)
-	);
+	const image = createSiriImageResponse({ continueUrl, session, now, uuid });
+	return image.start() + image.progress(prompt) + image.finish({ url, width, height, prompt, caption, summary });
 }

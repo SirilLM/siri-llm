@@ -1,25 +1,25 @@
 import { secondsLeft } from "./budget.mjs";
+import { askWithTools, converse } from "./chat.mjs";
 import { BLANK_REFINEMENTS, composeSystem, splitCompose } from "./compose.mjs";
-import { defaultSystemPrompt, resolveConfig } from "./config.mjs";
+import { chatPrompts, resolveConfig } from "./config.mjs";
 import { FEATURE_NAMES, identifyFeature, isEnabled } from "./features.mjs";
 import { headerOf } from "./headers.mjs";
-import { IMAGE_TOOL, canEditImages, generateImage, publishImage, sourceImages } from "./image.mjs";
-import { imageTasks, isImageQuery, pendingText, runImageTask } from "./image-tasks.mjs";
-import { callModel, imageRejected, toolsRejected } from "./llm.mjs";
+import { generateImage, publishImage } from "./image.mjs";
+import { imageTasks, runImageTask } from "./image-tasks.mjs";
+import { callModel, imageRejected } from "./llm.mjs";
 import { complete, log, setLogLevel } from "./log.mjs";
 import { notify } from "./notify.mjs";
-import { APP, FIX_HINT, PARAMS } from "./platform.mjs";
+import { APP, FIX_HINT } from "./platform.mjs";
 import { recallConversation, rememberConversation } from "./session.mjs";
 import { loadArgs } from "./settings.mjs";
-import { IMAGE_GONE, SIRI_VISION_MODEL_ID, buildComposeBody, buildSiriBody, buildSiriImageBody, deriveSummary, describeShape, detectRequest, newSessionId, parseSiriRequest, sessionIdOf, stripImages, userText } from "./siri.mjs";
-import { recordPass, recordRequest } from "./state.mjs";
+import { IMAGE_GONE, SIRI_VISION_MODEL_ID, buildComposeBody, buildSiriBody, buildSiriImageBody, deriveSummary, describeShape, detectRequest, newSessionId, parseSiriRequest, sessionIdOf, stripImages } from "./siri.mjs";
+import { loadImage, recordPass, recordRequest } from "./state.mjs";
+import { buildStreamEnvelope, buildStreamForward, canStream, hostOf } from "./stream.mjs";
 import { noVisionText, visionSummary } from "./vision.mjs";
 
 const SSE_HEADERS = { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" };
 /** 配置有问题、拿不到服务商网址时，continue_url 用千问官网 */
 const FALLBACK_SITE = "https://m.qianwen.com/";
-/** 总共允许的时间用掉大半之后，剩下不足这么多秒就不再发起新的请求（画图、重试），直接说明原因 */
-const MIN_SECONDS = 5;
 
 const reasonOf = error => error?.message ?? String(error);
 /** 把几行字拼成一段，空的行去掉 */
@@ -66,62 +66,6 @@ function readRequest(raw, headers) {
 }
 
 /**
- * 请求模型。上游不接受工具时一级一级去掉再试：画图和联网都带着的话，先只去掉联网工具（画图照旧），还不行再全去掉（这时只能聊天，不能画图、不能联网搜索）。
- * @param {object} cfg resolveConfig 的成功结果
- * @param {object[]} input 内部消息
- * @param {{tools?:object[],serverTools?:object[],system?:string}} options 工具与可选系统提示词覆盖
- * @param {() => number} left 还剩多少秒
- * @returns {Promise<{text:string,toolCalls:object[],annotations?:object[]}>} 模型的回答
- */
-async function askModel(cfg, input, { tools, serverTools, system }, left) {
-	const steps = [{ tools, serverTools }];
-	if (tools && serverTools) steps.push({ tools });
-	if (tools || serverTools) steps.push({});
-	for (const [index, step] of steps.entries()) {
-		try {
-			return await callModel(cfg, input, { ...step, ...(system !== undefined && { system }), timeout: left() });
-		} catch (error) {
-			if (index === steps.length - 1 || !toolsRejected(error) || left() < MIN_SECONDS) throw error;
-			log.warn(steps[index + 1].tools ? "上游不接受联网搜索工具，这次不联网（画图照常）" : "模型或中转不支持工具调用，改用普通对话（不能画图，也不能联网搜索）");
-		}
-	}
-}
-
-/**
- * 模型决定要画图或改图后：请求画图接口，把图片存到本地，拿到给 Siri 的图片地址。
- * @param {object} cfg resolveConfig 的成功结果
- * @param {object[]} messages 内部消息（取不到画图描述时用用户说的话；改图时从里取出参考照片）
- * @param {{arguments:{prompt?:string,caption?:string,use_input_images?:boolean}}} call 模型的工具调用
- * @param {string} replyText 模型同时说的话（可能为空）
- * @param {() => number} left 还剩多少秒
- * @returns {Promise<object>} 本次结果
- */
-async function drawImage(cfg, messages, call, replyText, left) {
-	const prompt = String(call.arguments?.prompt ?? "").trim() || userText(messages);
-	const caption = String(call.arguments?.caption ?? "").trim() || replyText.trim() || prompt;
-	const fail = reason => ({ ok: false, kind: "image", text: lines("画图失败", `绘图：${cfg.image.label} · ${cfg.image.model}`, `原因：${reason}`), error: reason });
-	if (!prompt) return fail("模型没有给出画图的描述。");
-	if (left() < MIN_SECONDS) return fail(`等待时间不够了，请在${PARAMS}里把 Timeout 调大一些。`);
-	const hasLatestPhoto = Boolean(messages.at(-1)?.parts.some(part => part.type === "image"));
-	const hasPrevGenerated = Boolean(messages.at(-2)?.role === "assistant" && messages.at(-2)?.parts.some(part => part.type === "image_ref"));
-	const useInput = call.arguments?.use_input_images === true || (call.arguments?.use_input_images !== false && (hasLatestPhoto || hasPrevGenerated) && canEditImages(cfg.image));
-	let images = useInput ? sourceImages(messages) : [];
-	if (images.length) log.info(`改图：附带原图 ${images.length} 张`);
-	try {
-		// 发出请求后即释放本地引用，避免旧图 base64 与新图解码/落盘重叠占满代理扩展内存
-		const pending = cfg.image.protocol
-			? runImageTask(cfg.image, { prompt, timeout: left(), policy: cfg.policy, images })
-			: generateImage(cfg.image, prompt, { timeout: left(), policy: cfg.policy, images });
-		images = null;
-		const bytes = await pending;
-		if (!bytes) return { ok: true, kind: "text", text: pendingText };
-		return { ok: true, kind: "image", text: caption, image: { ...publishImage(bytes), prompt } };
-	} catch (error) {
-		return fail(reasonOf(error));
-	}
-}
-
-/**
  * 处理写作工具里的「撰写」：只请求模型写文字（不画图），回答按约定的格式拆成正文和三条修改建议。
  * @param {object} cfg resolveConfig 的成功结果
  * @param {object[]} messages 内部消息
@@ -150,7 +94,7 @@ async function see(cfg, messages, started) {
 	if (!cfg.vision) return { ok: false, kind: "text", text: noVisionText(cfg), error: "当前模型不支持识图" };
 	const left = () => secondsLeft(started, cfg.timeout);
 	try {
-		const reply = await askModel(cfg, messages, { serverTools: cfg.serverTools, system: cfg.visionPrompt }, left);
+		const reply = await askWithTools(options => callModel(cfg, messages, options), { serverTools: cfg.serverTools, system: cfg.visionPrompt }, left, log.warn);
 		const text = reply.text.trim();
 		return text ? { ok: true, kind: "text", text, ...(reply.annotations && { annotations: reply.annotations }) } : failure(cfg, "模型没有返回内容。");
 	} catch (error) {
@@ -158,66 +102,21 @@ async function see(cfg, messages, started) {
 	}
 }
 
-/** 服务端联网工具与画图工具不能同请求共存时，由模型自主触发联网搜索的轻量路由工具 */
-const SEARCH_TOOL = {
-	name: "search_web",
-	description: "上网搜索最新或实时信息。当用户询问新闻、天气、日期事件、价格、汇率、赛事、近期动态，或任何超出你知识范围、需要联网核实的实时事实时调用，不要靠猜测回答。",
-	parameters: {
-		type: "object",
-		properties: { query: { type: "string", description: "用于联网搜索的关键词" } },
-		required: ["query"],
-	},
-};
-const PROMPT_SEARCH = "用户询问最新新闻、天气、价格、汇率、赛事等实时信息或不确定的事实时，调用 search_web 工具上网搜索。";
-
-/**
- * 处理一次问话：先问模型，如果模型要画图再去画；当联网与画图不能同请求共存时，由模型在首轮自主选择调用 generate_image 或 search_web，不做硬编码词表校验。
- * @param {object} cfg resolveConfig 的成功结果
- * @param {object[]} messages 内部消息
- * @param {number} started 开始时间（毫秒），用来算还剩多少时间
- * @returns {Promise<{ok:boolean,kind:"text"|"image",text:string,annotations?:object[],error?:string,image?:object}>} 本次结果；失败时 text 是给用户看的说明；annotations 是联网搜索的来源引用
- */
-async function converse(cfg, messages, started) {
-	if (cfg.image?.protocol && isImageQuery(userText(messages))) {
-		const latest = imageTasks(cfg.image)[0];
-		if (!latest) return { ok: true, kind: "text", text: "当前服务没有可取回的绘图任务。" };
-		try {
-			const bytes = await runImageTask(cfg.image, { id: latest.id, timeout: cfg.timeout, policy: cfg.policy });
-			if (!bytes) return { ok: true, kind: "text", text: pendingText };
-			return { ok: true, kind: "image", text: "这是刚才的图片。", image: { ...publishImage(bytes), prompt: "取回图片" } };
-		} catch (error) {
-			return failure(cfg, reasonOf(error));
-		}
-	}
-	const left = () => secondsLeft(started, cfg.timeout);
-	const input = cfg.vision ? messages : stripImages(messages);
-	const fail = reason => failure(cfg, reason);
-	const canDraw = cfg.image?.ok === true;
-	const split = Boolean(cfg.toolsExclusive && canDraw && cfg.serverTools);
-	const isDefaultDrawPrompt = cfg.system === defaultSystemPrompt(true);
-	const tools = canDraw ? (split ? [IMAGE_TOOL, SEARCH_TOOL] : [IMAGE_TOOL]) : undefined;
-	const serverTools = split ? undefined : cfg.serverTools;
-	const system = split && isDefaultDrawPrompt ? `${cfg.system}\n${PROMPT_SEARCH}` : undefined;
-
-	let reply;
+async function chat(cfg, messages, started) {
 	try {
-		reply = await askModel(cfg, input, { tools, serverTools, system }, left);
+		return await converse({ ...cfg, ...chatPrompts(cfg) }, messages, {
+			log,
+			load: loadImage,
+			latest: () => imageTasks(cfg.image)[0],
+			generate: generateImage,
+			runTask: runImageTask,
+			left: () => secondsLeft(started, cfg.timeout),
+			ask: (input, options) => callModel(cfg, input, options),
+			publish: publishImage,
+		});
 	} catch (error) {
 		return failure(cfg, reasonOf(error), imageHint(error));
 	}
-	const drawCall = reply.toolCalls.find(item => item.name === IMAGE_TOOL.name);
-	if (drawCall) return drawImage(cfg, messages, drawCall, reply.text, left);
-	if (split && reply.toolCalls.some(item => item.name === SEARCH_TOOL.name)) {
-		if (left() < MIN_SECONDS) return reply.text.trim() ? { ok: true, kind: "text", text: reply.text.trim() } : fail(`等待时间不够了，请在${PARAMS}里把 Timeout 调大一些。`);
-		log.info("联网意图：本次改用服务端联网搜索");
-		try {
-			reply = await askModel(cfg, input, { serverTools: cfg.serverTools, system: isDefaultDrawPrompt ? defaultSystemPrompt(false) : undefined }, left);
-		} catch (error) {
-			return failure(cfg, reasonOf(error), imageHint(error));
-		}
-	}
-	const text = reply.text.trim();
-	return text ? { ok: true, kind: "text", text, ...(reply.annotations && { annotations: reply.annotations }) } : fail("模型没有返回内容。");
 }
 
 /**
@@ -229,13 +128,14 @@ async function converse(cfg, messages, started) {
  */
 function openSession(url, asked) {
 	const id = sessionIdOf(url);
-	if (!id) return { session: { id: newSessionId(), resumed: false }, messages: asked };
+	if (!id) return { session: { id: newSessionId(), resumed: false }, messages: asked, hasHistory: false };
 	// 请求里已经带着之前的回答，说明发来的就是完整的对话，不用再接
-	const before = asked.some(message => message.role === "assistant") ? [] : recallConversation(id);
+	const inline = asked.some(message => message.role === "assistant");
+	const before = inline ? [] : recallConversation(id);
 	const photos = before.flatMap(message => message.parts).filter(part => part.type === "image").length;
 	if (before.length) log.info(`追问：带上前文 ${before.length} 条，照片 ${photos} 张`);
-	else log.warn("追问：没找到这段对话的前文（已过期或没存下来），只按这一句回答");
-	return { session: { id, resumed: true }, messages: [...before, ...asked] };
+	else if (!inline) log.warn("追问：没找到这段对话的前文（已过期或没存下来），只按这一句回答");
+	return { session: { id, resumed: true }, messages: [...before, ...asked], hasHistory: inline || before.length > 0 };
 }
 
 /**
@@ -278,10 +178,17 @@ export async function run() {
 			recordPass(feature);
 			return finish({});
 		}
-		const { session, messages } = openSession(globalThis.$request?.url, request.messages);
+		const { session, messages, hasHistory } = openSession(globalThis.$request?.url, request.messages);
 		const cfg = resolveConfig(args);
+		const continueUrl = cfg.site || FALLBACK_SITE;
+		if (cfg.ok && canStream(cfg) && !(feature === "vision" && !cfg.vision)) {
+			const envelope = buildStreamEnvelope({ cfg, feature, mode, contentKey, messages, session, hasHistory, continueUrl });
+			recordRequest({ ok: true, kind: "text", feature, provider: cfg.provider, label: cfg.label, model: cfg.model, chars: 0, stream: true });
+			log.info(`流式转发 ${ACTION[feature]} ${cfg.label} ${cfg.model} -> ${hostOf(cfg.stream.url)}`);
+			return finish(buildStreamForward({ stream: cfg.stream, envelope }));
+		}
 		const started = Date.now();
-		const outcome = cfg.ok ? await (mode === "compose" ? compose : feature === "vision" ? see : converse)(cfg, messages, started) : { ok: false, kind: "text", text: lines("还没配置好", `原因：${cfg.error}`, `处理：${FIX_HINT}`), error: cfg.error };
+		const outcome = cfg.ok ? await (mode === "compose" ? compose : feature === "vision" ? see : chat)(cfg, messages, started) : { ok: false, kind: "text", text: lines("还没配置好", `原因：${cfg.error}`, `处理：${FIX_HINT}`), error: cfg.error };
 		const ms = Date.now() - started;
 		recordRequest({ ok: outcome.ok, kind: outcome.kind, feature, provider: cfg.provider, label: cfg.label, model: cfg.model, ms, chars: outcome.text.length, error: outcome.error });
 		log.info(`${outcome.kind === "image" ? "绘图" : ACTION[feature]} ${cfg.label ?? "-"} ${cfg.model ?? "-"} ${outcome.ok ? "成功" : `失败：${outcome.error}`} · ${ms} 毫秒 · ${outcome.text.length} 字`);
@@ -294,7 +201,6 @@ export async function run() {
 			rememberConversation(session.id, [...talk, { role: "assistant", parts: assistantParts }]);
 		}
 
-		const continueUrl = cfg.site || FALLBACK_SITE;
 		const body = buildBody({ mode, feature, contentKey, outcome, messages, continueUrl, session });
 		finish({ response: { status: 200, headers: SSE_HEADERS, body } });
 	} catch (error) {

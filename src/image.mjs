@@ -3,7 +3,7 @@ import { base64ToBytes, bytesToBase64, describeImage, randomHex } from "./bytes.
 import { IMAGE_HOST, IMAGE_PATH, USER_AGENT } from "./constants.mjs";
 import { headerOf } from "./headers.mjs";
 import { UpstreamError, apiRoot, endpoint, errorMessage, failureText, fetchWithRetry, mergeHeaders, notJsonError } from "./llm.mjs";
-import { CHUNK_CHARS, MAX_CHUNKS, loadImage, saveImage } from "./state.mjs";
+import { CHUNK_CHARS, MAX_CHUNKS, saveImage } from "./state.mjs";
 import { GEMINI_ROOT, isGeminiURL, isOpenAIURL, isXAIURL } from "./urls.mjs";
 
 /** 图片原文件的大小上限：最多 MAX_CHUNKS 块，每块 CHUNK_CHARS 个 base64 字符（3 字节变 4 个字符） */
@@ -19,16 +19,17 @@ const dataUrl = ({ mime, data }) => `data:${mime};base64,${data}`;
  * 取对话里最近一条带照片（或已生成图片引用）的消息中的图片（最多 MAX_EDIT_IMAGES 张），用于基于原图或上一轮生成图改图。
  * 图片引用按 id 从本地存储读回；已被淘汰的引用跳过，继续往前找。
  * @param {{role:string,parts:object[]}[]} messages 内部消息
- * @returns {{mime:string,data:string}[]} 参考照片列表；没有时为空数组
+ * @param {Function} load 从本地或 Worker 缓存读取已生成图片
+ * @returns {Promise<{mime:string,data:string}[]>} 参考照片列表；没有时为空数组
  */
-export function sourceImages(messages) {
+export async function sourceImages(messages, load) {
 	for (let index = messages.length - 1; index >= 0; index--) {
 		const resolved = [];
 		for (const part of messages[index].parts) {
 			if (resolved.length >= MAX_EDIT_IMAGES) break;
 			if (part.type === "image") resolved.push({ mime: part.mime, data: part.data });
 			else if (part.type === "image_ref") {
-				const stored = loadImage(part.id);
+				const stored = await load(part.id);
 				if (stored?.b64) resolved.push({ mime: stored.mime || part.mime, data: stored.b64 });
 			}
 		}
@@ -162,14 +163,14 @@ export function parseImageResponse(status, body, contentType) {
 /**
  * 下载一张图片。
  * @param {string} url 图片网址
- * @param {{timeout:number,policy?:string}} options 超时（秒）和请求用的策略
+ * @param {{timeout:number,policy?:string,request?:Function}} options 超时（秒）和请求用的策略
  * @returns {Promise<Uint8Array>} 图片字节
  * @throws {UpstreamError} 下载失败时
  */
-async function downloadImage(url, { timeout, policy }) {
+async function downloadImage(url, { timeout, policy, request }) {
 	let response;
 	try {
-		response = await fetchWithRetry({ url, method: "GET", headers: { Accept: "image/*", "User-Agent": USER_AGENT }, timeout, "binary-mode": true, ...(policy && { policy }) });
+		response = await request({ url, method: "GET", headers: { Accept: "image/*", "User-Agent": USER_AGENT }, timeout, "binary-mode": true, ...(policy && { policy }) });
 	} catch (error) {
 		throw new UpstreamError(`下载图片失败：${failureText(error)}`);
 	}
@@ -183,15 +184,15 @@ async function downloadImage(url, { timeout, policy }) {
  * 请求画图或改图接口，读出结果（图片内容或网址）。
  * @param {object} image resolveConfig 里的 image 配置
  * @param {string} prompt 画图或改图用的描述
- * @param {{timeout:number,policy?:string,images?:{mime:string,data:string}[]}} options 请求能用多少秒、请求策略，以及可选的参考照片
+ * @param {{timeout:number,policy?:string,request?:Function,images?:{mime:string,data:string}[]}} options 请求能用多少秒、请求策略，以及可选的参考照片
  * @returns {Promise<{b64?:string,url?:string}>} 图片的 base64 内容或下载网址
  * @throws {UpstreamError} 请求失败、不支持改图、返回里没有图片时
  */
-async function requestImage(image, prompt, { timeout, policy, images = [] }) {
-	const request = buildImageRequest(image, prompt, images);
+async function requestImage(image, prompt, { timeout, policy, images = [], request }) {
+	const payload = buildImageRequest(image, prompt, images);
 	let response;
 	try {
-		response = await fetchWithRetry({ ...request, method: "POST", timeout, ...(policy && { policy }) });
+		response = await request({ ...payload, method: "POST", timeout, ...(policy && { policy }) });
 	} catch (error) {
 		throw new UpstreamError(`连不上画图服务：${failureText(error)}`);
 	}
@@ -206,24 +207,28 @@ async function requestImage(image, prompt, { timeout, policy, images = [] }) {
  * @returns {Promise<Uint8Array>} 图片字节
  * @throws {UpstreamError} 请求失败、不支持改图、返回里没有图片时
  */
-export async function generateImage(image, prompt, options = {}) {
-	let { timeout, policy, images = [] } = options;
+export function generateImage(image, prompt, options) {
+	return renderImage(image, prompt, { ...options, request: fetchWithRetry });
+}
+
+export async function renderImage(image, prompt, options) {
+	let { timeout, policy, images = [], request } = options;
 	options = null;
 	const started = Date.now();
 	let result;
 	try {
-		result = await requestImage(image, prompt, { timeout, policy, images });
+		result = await requestImage(image, prompt, { timeout, policy, images, request });
 	} catch (error) {
 		const optional = (image.optionalExtra ?? []).filter(key => key in image.extra);
 		if (optional.length === 0 || ![400, 422].includes(error.status)) throw error;
 		const extra = Object.fromEntries(Object.entries(image.extra).filter(([key]) => !optional.includes(key)));
-		result = await requestImage({ ...image, extra }, prompt, { timeout: Math.max(1, secondsLeft(started, timeout)), policy, images });
+		result = await requestImage({ ...image, extra }, prompt, { timeout: Math.max(1, secondsLeft(started, timeout)), policy, images, request });
 	}
 	// 上游响应已拿到，解码或下载新图前释放旧图引用，降低代理扩展峰值内存
 	images = null;
 	// 下载只能用生成剩下的时间，两段加起来不能超过总时限
 	const left = Math.max(1, secondsLeft(started, timeout));
-	return readImageResult(result, { timeout: left, policy });
+	return readImageResult(result, { timeout: left, policy, request });
 }
 
 export async function readImageResult(result, options) {

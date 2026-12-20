@@ -32,16 +32,23 @@ function fit(messages) {
  * 照片只留最新的：从最新的一段、最新的一条往回数，合计不超过 room 个字符；更早的和放不下的换成一句说明。
  * 各段对话合起来算，纯文字的对话不占额度。不修改入参。
  */
-function thinPhotos(entries, room) {
+function photoFilter(room) {
 	const thin = part => {
 		if (part.type !== "image") return part;
 		if (part.data.length > room) return { type: "text", text: IMAGE_GONE };
 		room -= part.data.length;
 		return part;
 	};
-	const thinMessages = messages => messages.reduceRight((kept, message) => [{ ...message, parts: message.parts.map(thin) }, ...kept], []);
-	return entries.reduceRight((kept, [id, entry]) => [[id, { ...entry, messages: thinMessages(entry.messages) }], ...kept], []);
+	return messages => messages.reduceRight((kept, message) => [{ ...message, parts: message.parts.map(thin) }, ...kept], []);
 }
+
+function thinPhotos(entries, room) {
+	const filter = photoFilter(room);
+	return entries.reduceRight((kept, [id, entry]) => [[id, { ...entry, messages: filter(entry.messages) }], ...kept], []);
+}
+
+/** Worker 的照片额度只在当前会话内计算，本地则由多段会话共享。 */
+export const trimMessages = messages => photoFilter(KEEP_PHOTO_CHARS)(fit(messages));
 
 /** 写进本地存储；没写进去就抛错 */
 function save(entries) {
