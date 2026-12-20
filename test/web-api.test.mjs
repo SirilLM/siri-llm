@@ -10,7 +10,7 @@ import { MAX_IMAGE_BYTES } from "../src/image.mjs";
 import { loadArgs, readSettings } from "../src/settings.mjs";
 import { readState } from "../src/state.mjs";
 import { ACTION_NAMES, ApiError, buildView, handleApi } from "../src/web-api.mjs";
-import { argString, fakePng, reply, startFakeProvider, startUpstream } from "./helpers.mjs";
+import { argString, fakePng, reply, startFakeProvider, startUpstream, stubHttp } from "./helpers.mjs";
 
 /** 调一次面板接口；body 是对象时先转成 JSON 文本 */
 const api = (action, body) => handleApi(action, body === undefined ? undefined : JSON.stringify(body));
@@ -245,9 +245,9 @@ test("test：不写问题就问「只回复：pong」；问题太长会截断；
 	assert.equal(asked[2].length, 2000);
 });
 
-test("test：开启联网搜索时带上 serverTools，并返回来源条数", async t => {
-	const up = await startUpstream((req, res) => {
-		reply(res, {
+test("test：开启联网搜索时带上 serverTools，并返回来源链接", async t => {
+	const seen = stubHttp(t, "post", (_, cb) => {
+		cb(null, { status: 200, headers: {} }, JSON.stringify({
 			output: [
 				{
 					type: "message",
@@ -255,16 +255,16 @@ test("test：开启联网搜索时带上 serverTools，并返回来源条数", a
 					content: [{ type: "output_text", text: "东京今天小雨 6°C。", annotations: [{ type: "url_citation", url: "https://example.com/wx", title: "天气预报" }] }],
 				},
 			],
-		});
+		}));
 	});
-	t.after(() => up.close());
-	fresh({ Provider: "relay", RelayURL: `${up.url}/v1`, RelayFormat: "responses", RelayModel: "gpt-6.2-sol", WebSearch: "1" });
+	fresh({ Provider: "relay", RelayURL: "https://example.com/v1", RelayFormat: "responses", RelayModel: "gpt-6.2-sol", WebSearch: "1" });
 	const res = await api("test", { prompt: "东京今天天气" });
 	assert.equal(res.ok, true);
 	assert.equal(res.reply, "东京今天小雨 6°C。");
-	assert.equal(res.sources, 1);
-	assert.equal(up.requests[0].url, "/v1/responses");
-	assert.deepEqual(up.requests[0].body.tools, [{ type: "web_search" }]);
+	assert.equal(res.searched, true);
+	assert.deepEqual(res.sources, [{ title: "天气预报", url: "https://example.com/wx" }]);
+	assert.equal(seen[0].url, "https://example.com/v1/responses");
+	assert.deepEqual(JSON.parse(seen[0].body).tools, [{ type: "web_search" }]);
 });
 
 test("test：模型出错时返回原因并记为失败；配置不完整时不发请求；草稿不合规矩时 400", async t => {

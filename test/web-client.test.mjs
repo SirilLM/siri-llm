@@ -9,7 +9,7 @@ import { readSettings } from "../src/settings.mjs";
 import { recordPass, recordRequest, recordTest } from "../src/state.mjs";
 import { DEFAULT_VISION_PROMPT } from "../src/vision.mjs";
 import { client } from "../src/web-client.mjs";
-import { fakePng, startFakeProvider } from "./helpers.mjs";
+import { fakePng, startFakeProvider, stubHttp } from "./helpers.mjs";
 import { openPanel } from "./panel-harness.mjs";
 import { createDocument, runClient } from "./fake-dom.mjs";
 
@@ -788,7 +788,7 @@ test("接管：点开关只改草稿（栏里多一项）；再点回去就不�
 	assert.deepEqual(panel.pill(), { text: "部分已关闭", tone: "warn" });
 });
 
-test("联网搜索：内置 Grok / OpenAI / Gemini / DeepSeek 分别显示对应提示与互斥关系；OpenAI Chat 中转不显示", async () => {
+test("联网搜索：内置 Grok / OpenAI / Gemini / DeepSeek 分别显示对应提示与互斥关系；OpenAI Chat 中转提示 Responses 要求", async () => {
 	const grok = await openPanel({ args: { ...GROK, ImageProvider: "grok" } });
 	grok.go("模型");
 	assert.ok(grok.titles().includes("联网搜索"), "内置 Grok 走 Responses 显示联网搜索");
@@ -824,14 +824,14 @@ test("联网搜索：内置 Grok / OpenAI / Gemini / DeepSeek 分别显示对应
 	assert.deepEqual(panel.activeNote("联网搜索"), ["打开：与画图自动切换（画图或改图时暂停联网）。"]);
 
 	panel.choose(panel.select("对话模型", "服务商"), "relay");
-	assert.ok(!panel.titles().includes("联网搜索"), "切到默认 OpenAI Chat 中转时没有联网搜索");
-	assert.ok(!panel.section("绘图").querySelector(".foot").textContent.includes("联网搜索"), "当前不支持联网搜索时不提它");
+	assert.match(panel.section("联网搜索").querySelector(".hint").textContent, /Responses/);
+	assert.ok(!panel.section("绘图").querySelector(".foot").textContent.includes("联网搜索"), "可与画图共存时不提示互斥");
 });
 
 test("联网搜索：中转切到 Responses / Claude 时显示卡片，Responses 可与画图共存、Claude 格式下的 Gemini 与画图互斥", async () => {
 	const panel = await openPanel({ args: { Provider: "relay", RelayURL: "https://example.com/v1", RelayModel: "gpt-6.2-sol", RelayFormat: "openai", ImageProvider: "relay", ImageModel: "gpt-image-2" } });
 	panel.go("模型");
-	assert.ok(!panel.titles().includes("联网搜索"), "OpenAI Chat 格式不显示联网搜索");
+	assert.equal(panel.isOn("联网搜索"), false);
 
 	panel.button("Responses").click();
 	assert.ok(panel.titles().includes("联网搜索"), "切到 Responses 显示联网搜索");
@@ -1322,4 +1322,19 @@ test("异步绘图：面板切换协议、只提交、手动取回", async t => 
 	await panel.settle();
 	assert.equal(panel.section("绘图").querySelector("img").attrs.src, "data:image/png;base64," + bytesToBase64(png));
 	assert.deepEqual(up.requests.map(r => r.url), ["/v1/images/generations/async", "/v1/images/tasks/draw1"]);
+});
+
+test("测试连接显示实际联网状态和可点击的结构化来源", async t => {
+	stubHttp(t, "post", (_, cb) => cb(null, { status: 200, headers: {} }, JSON.stringify({ output: [
+		{ type: "web_search_call", status: "completed" },
+		{ type: "message", content: [{ type: "output_text", text: "天气晴朗", annotations: [{ type: "url_citation", title: "预报", url: "https://example.org/weather" }] }] },
+	] })));
+	const panel = await openPanel({ args: { ...RELAY, WebSearch: "1" } });
+	panel.button("测试连接").click();
+	await panel.settle();
+	const result = panel.hero().querySelector(".result");
+	assert.match(result.querySelector(".meta").textContent, /已联网/);
+	const link = result.querySelector("a");
+	assert.equal(link.textContent, "预报");
+	assert.equal(link.getAttribute("href"), "https://example.org/weather");
 });

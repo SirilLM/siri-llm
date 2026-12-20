@@ -1,3 +1,4 @@
+import { secondsLeft } from "./budget.mjs";
 import { USER_AGENT } from "./constants.mjs";
 import { fetch, wait } from "./deps.mjs";
 import { headerOf } from "./headers.mjs";
@@ -291,6 +292,13 @@ function toolArguments(raw) {
 	}
 }
 
+function searchStatus(calls) {
+	if (calls.some(call => call.status === "failed" || call.error)) throw new UpstreamError("联网搜索失败，请检查模型和中转的搜索权限。");
+	return calls.some(call => call.status === "completed") ? { searched: true } : {};
+}
+
+const responseSearch = (output = []) => searchStatus(output.filter(item => item.type === "web_search_call" || item.type === "x_search_call"));
+
 /**
  * 从 OpenAI Responses 的返回里取出回答和工具调用。output 是一串条目：
  * message（里面的 output_text 是回答）、function_call（工具调用）、reasoning（思考，不要）。
@@ -310,6 +318,7 @@ function extractResponses(json) {
 		.map(part => part.refusal ?? "")
 		.join("");
 	return {
+		...responseSearch(json.output),
 		text: text || refusal || (typeof json.output_text === "string" ? json.output_text : ""),
 		toolCalls: json.output.filter(item => item.type === "function_call").map(item => ({ name: item.name, arguments: toolArguments(item.arguments) })),
 	};
@@ -383,7 +392,7 @@ function extractGemini(json) {
 		const reason = candidate?.finishReason;
 		if (reason && !["STOP", "MAX_TOKENS"].includes(reason)) throw new UpstreamError(`上游没有返回内容（${reason}）。`);
 	}
-	return { text, toolCalls };
+	return { text, toolCalls, ...(candidate?.groundingMetadata?.webSearchQueries?.length && { searched: true }) };
 }
 
 /**
@@ -399,11 +408,16 @@ function extractAnswer(json) {
 	if (json.type === "response.output_text.delta") return { text: String(json.delta ?? ""), toolCalls: [] };
 	if (json.type === "response.failed") throw new UpstreamError(`上游报错：${errorMessage(JSON.stringify(json.response?.error ?? json))}`);
 	if (Array.isArray(json.output)) return extractResponses(json);
+	if (json.type === "response.completed") return { text: "", toolCalls: [], ...responseSearch(json.response?.output) };
 	if (typeof json.type === "string" && json.type.startsWith("response.")) return { text: "", toolCalls: [] };
 	// Anthropic：content 是 block 数组；流式分片是 content_block_delta
 	if (json.type === "content_block_delta") return { text: json.delta?.type === "text_delta" ? json.delta.text : "", toolCalls: [] };
+	if (json.stop_reason === "pause_turn") throw new UpstreamError("Claude 暂停了搜索，尚未生成完整回答。请缩小查询范围后重试。");
+	const failed = Array.isArray(json.content) && json.content.find(block => block.type === "web_search_tool_result" && block.content?.type === "web_search_tool_result_error");
+	if (failed) throw new UpstreamError(`联网搜索失败（${failed.content.error_code}）。`);
 	if (Array.isArray(json.content)) {
 		return {
+			...(json.content.some(block => block.type === "web_search_tool_result") && { searched: true }),
 			text: json.content
 				.filter(block => block.type === "text")
 				.map(block => block.text)
@@ -415,7 +429,10 @@ function extractAnswer(json) {
 	const choice = json.choices?.[0];
 	const message = choice?.message;
 	const content = message?.content ?? choice?.delta?.content ?? message?.refusal;
+	const serverCalls = message?.server_tool_calls ?? choice?.delta?.server_tool_calls;
+	const calls = Array.isArray(serverCalls) ? serverCalls.flatMap(item => item.calls ?? [item]) : [];
 	return {
+		...searchStatus(calls.filter(call => call.type === "deepseek_web_search" || call.type === "deepseek_read_url")),
 		text: Array.isArray(content) ? content.map(part => part.text ?? "").join("") : typeof content === "string" ? content : "",
 		toolCalls: (message?.tool_calls ?? []).map(call => ({ name: call.function?.name, arguments: toolArguments(call.function?.arguments) })),
 	};
@@ -424,7 +441,7 @@ function extractAnswer(json) {
 /**
  * 回答和工具调用之外，再带上网址引用（没有引用就不带 annotations）。
  * @param {object} json 解析后的响应
- * @returns {{text:string,toolCalls:{name:string,arguments:object}[],annotations?:object[]}} 回答、工具调用和引用
+ * @returns {{text:string,toolCalls:{name:string,arguments:object}[],annotations?:object[],searched?:boolean}} 回答、工具调用和引用
  */
 function extractReply(json) {
 	const reply = extractAnswer(json);
@@ -437,7 +454,7 @@ function extractReply(json) {
  * @param {number} status HTTP 状态码
  * @param {string} body 响应体文本
  * @param {string} [contentType] 响应的 Content-Type（只用在「内容是空的」的报错里）
- * @returns {{text:string,toolCalls:{name:string,arguments:object}[],annotations?:object[]}} 回答文本、工具调用和网址引用
+ * @returns {{text:string,toolCalls:{name:string,arguments:object}[],annotations?:object[],searched?:boolean}} 回答文本、工具调用和网址引用
  * @throws {UpstreamError} 状态码不是 2xx、内容不是 JSON、或上游返回了错误信息时
  */
 export function parseResponse(status, body, contentType) {
@@ -451,12 +468,13 @@ export function parseResponse(status, body, contentType) {
  * @param {string} body 响应体文本
  * @param {number} status HTTP 状态码
  * @param {string} [contentType] 响应的 Content-Type
- * @returns {{text:string,toolCalls:{name:string,arguments:object}[],annotations?:object[]}} 回答文本、工具调用和网址引用
+ * @returns {{text:string,toolCalls:{name:string,arguments:object}[],annotations?:object[],searched?:boolean}} 回答文本、工具调用和网址引用
  */
 function parseReplyBody(body, status, contentType) {
 	if (/^\s*(data|event):/.test(body)) {
 		const annotations = [];
 		const seen = new Set();
+		let searched = false;
 		const text = body
 			.split(/\r?\n\r?\n/)
 			.flatMap(block => block.split(/\r?\n/).filter(line => line.startsWith("data:")))
@@ -465,10 +483,12 @@ function parseReplyBody(body, status, contentType) {
 			.map(data => {
 				const chunk = JSON.parse(data);
 				extractAnnotations(chunk, annotations, seen);
-				return extractAnswer(chunk).text;
+				const answer = extractAnswer(chunk);
+				if (answer.searched) searched = true;
+				return answer.text;
 			})
 			.join("");
-		return { text, toolCalls: [], ...(annotations.length > 0 && { annotations }) };
+		return { text, toolCalls: [], ...(searched && { searched }), ...(annotations.length > 0 && { annotations }) };
 	}
 	let json;
 	try {
@@ -478,6 +498,9 @@ function parseReplyBody(body, status, contentType) {
 	}
 	return extractReply(json);
 }
+
+/** 部分中转把内部引用标记直接写进正文；这些 Unicode 私有字符不能交给 Siri 念出来 */
+const INTERNAL_CITE = / ?\uE200cite(?:\uE202turn\d+[a-z]+\d+)+\uE201/g;
 
 /** 回答开头一整段思考：<think>…</think>（也认 thinking、thought、reasoning），前后的空白一起去掉 */
 const THINK_BLOCK = /^\s*<(think|thinking|thought|reasoning)>[\s\S]*?<\/\1>\s*/i;
@@ -491,7 +514,19 @@ const THINK_BLOCK = /^\s*<(think|thinking|thought|reasoning)>[\s\S]*?<\/\1>\s*/i
 export function stripThinking(text) {
 	let rest = text;
 	while (THINK_BLOCK.test(rest)) rest = rest.replace(THINK_BLOCK, "");
-	return rest;
+	return rest.replace(INTERNAL_CITE, "");
+}
+
+// 只有自动切换的接口可以回退。区分路由缺失和模型、权限或配额错误。
+function responsesUnsupported({ status, body }) {
+	if (![400, 404, 405, 422, 501].includes(status)) return false;
+	const message = typeof body === "string" ? body : "";
+	if (/auth|api[_ -]?key|forbidden|permission|access denied|quota|rate[_ -]?limit|\u9274\u6743|\u6743\u9650|\u9650\u6d41/i.test(message)) return false;
+	if (status === 404) return !/model|deployment|\u6a21\u578b/i.test(message);
+	if (status === 405 || status === 501) return true;
+	return /(?:unsupported|unknown|invalid)\s+(?:endpoint|route)\b|(?:unsupported|not support|\u4e0d\u652f\u6301)\s*(?:the )?(?:\/v1)?\/?responses\b/i.test(message)
+		|| /(?:responses(?: api)?|endpoint|route)\s*(?:is )?(?:unsupported|not (?:supported|implemented|found)|\u4e0d\u652f\u6301)/i.test(message)
+		|| /invalid (?:url|path).*\/responses/i.test(message);
 }
 
 /**
@@ -499,17 +534,25 @@ export function stripThinking(text) {
  * @param {object} cfg resolveConfig 的成功结果
  * @param {{role:string,parts:object[]}[]} messages 内部消息
  * @param {{maxTokens?:number,timeout?:number,tools?:object[],serverTools?:object[],now?:Date,system?:string}} [options] 覆盖 cfg 里的 maxTokens / timeout（秒）、系统提示词（默认用 cfg.system，写作工具用自己的），可调用的工具、服务商自己执行的工具（见 buildRequest），以及写进系统提示词的「当前时间」（默认取现在，测试时可以传入）
- * @returns {Promise<{text:string,toolCalls:{name:string,arguments:object}[],annotations?:object[]}>} 回答文本、工具调用和网址引用
+ * @returns {Promise<{text:string,toolCalls:{name:string,arguments:object}[],annotations?:object[],searched?:boolean}>} 回答文本、工具调用和网址引用
  * @throws {UpstreamError} 网络失败、非 2xx、上游报错时，message 是可直接给用户看的中文
  */
-export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeout, tools, serverTools, now = new Date(), system = cfg.system } = {}) {
-	// 每次请求都在系统提示词最后附上手机上的当前时间（见 src/now.mjs）
-	const request = buildRequest(cfg, `${system}\n\n${describeNow(now)}`, messages, { ...(maxTokens !== undefined && { maxTokens }), tools, serverTools });
-	let response;
-	try {
-		response = await fetchWithRetry({ url: request.url, method: "POST", headers: request.headers, body: request.body, timeout, ...(cfg.policy && { policy: cfg.policy }) });
-	} catch (error) {
-		throw new UpstreamError(`连不上模型服务：${failureText(error)}`);
+export async function callModel(cfg, messages, { timeout = cfg.timeout, serverTools, now = new Date(), system = cfg.system, ...options } = {}) {
+	const started = Date.now();
+	const prompt = `${system}\n\n${describeNow(now)}`;
+	const send = async (target, searchTools, seconds) => {
+		const request = buildRequest(target, prompt, messages, { ...options, serverTools: searchTools });
+		try {
+			return await fetchWithRetry({ ...request, method: "POST", timeout: seconds, ...(target.policy && { policy: target.policy }) });
+		} catch (error) {
+			throw new UpstreamError(`连不上模型服务：${failureText(error)}`);
+		}
+	};
+	const search = serverTools?.length && cfg.searchConfig;
+	let response = await send(search ? { ...cfg, ...search } : cfg, serverTools, timeout);
+	if (search && responsesUnsupported(response)) {
+		const left = secondsLeft(started, timeout);
+		if (left > 0) response = await send(cfg, undefined, left);
 	}
 	return parseResponse(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"));
 }

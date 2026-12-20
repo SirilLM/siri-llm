@@ -1,5 +1,5 @@
 import { describeAccount } from "./account.mjs";
-import { ARGUMENTS } from "./arguments.mjs";
+import { ARGUMENT_DEFAULTS } from "./arguments.mjs";
 import { cachedBalance, getBalance, supportsBalance } from "./balance.mjs";
 import { bytesToBase64 } from "./bytes.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "./compose.mjs";
@@ -50,8 +50,6 @@ export class ApiError extends Error {
  */
 const plain = text => text.replace(/\uff08[A-Za-z]+\uff09/g, "");
 
-/** 每个参数的默认值（来自模块参数表） */
-const DEFAULTS = Object.fromEntries(ARGUMENTS.map(({ name, value }) => [name, value]));
 /** 存密钥的那些参数：值不会出现在任何响应里 */
 const SECRET_NAMES = new Set(Object.values(PROVIDERS).map(({ arg }) => `${arg}Key`));
 
@@ -89,7 +87,7 @@ export function buildView() {
 	const state = readState();
 	const values = {};
 	const secrets = {};
-	for (const { name, value } of ARGUMENTS) {
+	for (const [name, value] of Object.entries(ARGUMENT_DEFAULTS)) {
 		if (SECRET_NAMES.has(name)) {
 			const key = (args[name] ?? "").replace(/^Bearer\s+/i, "");
 			// 只给前端「有没有填」和遮住的样子；太短的密钥连遮住的样子也不给
@@ -106,6 +104,8 @@ export function buildView() {
 	// 开关统一成 1 / 0（接管项没填、填空都是打开；联网搜索只有填 1 才是打开）
 	for (const item of features) values[item.arg] = item.enabled ? "1" : "0";
 	values.WebSearch = args.WebSearch === "1" ? "1" : "0";
+	values.XSearch = args.XSearch === "1" ? "1" : "0";
+	values.ReadURL = args.ReadURL === "0" ? "0" : "1";
 	// 自定义服务商：编号清单和每一份的设置；密钥和上面一样，只给「有没有填」和遮住的样子
 	const customIds = parseIds(args.CustomIds);
 	values.CustomIds = customIds.join(",");
@@ -215,9 +215,10 @@ async function test({ values, prompt }) {
 	const cfg = resolveConfig(draftArgs(values));
 	if (!cfg.ok) return { ok: false, error: plain(cfg.error) };
 	const text = typeof prompt === "string" ? prompt.trim().slice(0, 2000) : "";
-	const { reply, sources, ...result } = await testModel(cfg, { ...(text && { text }), timeout: Math.min(cfg.timeout, WAIT.test) });
+	const result = await testModel(cfg, { ...(text && { text }), timeout: Math.min(cfg.timeout, WAIT.test) });
 	recordTest(result);
-	return { ok: result.ok, label: cfg.label, model: cfg.model, ms: result.ms, ...(result.ok ? { reply, ...(sources && { sources }) } : { error: result.error }) };
+	const { provider, ...response } = result;
+	return { ...response, label: cfg.label };
 }
 
 /**

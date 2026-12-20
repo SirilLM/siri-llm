@@ -21,7 +21,7 @@ Works with Surge, Loon, Quantumult X, Stash, and Shadowrocket: replace Siri's ge
 
 The "Compose" feature in Writing Tools and Visual Intelligence are also covered. Each feature can be toggled separately; when disabled, it falls back to Qwen as before.
 Supports Grok, Claude, GPT, Gemini, DeepSeek, plus OpenAI-compatible and Claude-format relays, and you can add custom providers.
-Grok, ChatGPT, Gemini, Claude, DeepSeek, and relays in Responses or Claude format can enable web search, with source cards attached to answers.
+Grok, ChatGPT, Gemini, Claude, DeepSeek, and relays that support Responses or Claude search tools can use [web search](docs/USAGE.en.md#web-search). Open "Test connection" to check search activity and source links.
 Gemini, ChatGPT, and Grok can edit the photos you send or the image you just drew.
 
 ## Opening the Settings Panel
