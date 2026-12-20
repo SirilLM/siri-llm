@@ -64,7 +64,7 @@ https://raw.githubusercontent.com/SirilLM/siri-llm/main/Siri.LLM.sgmodule
 
 Clash uses the same module as Surge: on the Modules page in Clash, tap "Add Module" and paste this link; the first time, follow the prompts to create and trust the certificate.
 Clash runs this module's scripts the way Surge does, so where a script mentions "Surge module arguments", in Clash that means this module's arguments; you can also change them in the settings panel.
-Written from Clash's compatibility with Surge modules; not yet tried on a real device.
+A Clash user has used this Surge module on a real device and reports that it works; the features have not been tested one by one.
 
 Surge and Stash scripts update once a day by default. To use a new version immediately, update manually in the app.
 

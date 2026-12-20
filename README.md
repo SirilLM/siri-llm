@@ -64,7 +64,7 @@ https://raw.githubusercontent.com/SirilLM/siri-llm/main/Siri.LLM.sgmodule
 
 和 Surge 用同一个模块：在 Clash 的模块页点「添加模块」，粘贴这个链接；第一次用时按提示生成并信任证书。
 Clash 按 Surge 的写法运行这个模块的脚本，所以脚本里提到的「Surge 的模块参数」，在 Clash 里就是这个模块的参数；也可以在设置面板里改。
-依据 Clash 对 Surge 模块的兼容编写，还没在真机上用过。
+有 Clash 用户在真机上用这个 Surge 模块用过，反馈可以用；各项功能还没逐项测过。
 
 Surge 和 Stash 的脚本默认一天更新一次，想马上用新版，在工具里手动更新。
 
