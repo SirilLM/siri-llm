@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
-import { KEEP_CHARS, KEEP_MESSAGES, KEEP_MS, KEEP_PHOTO_CHARS, KEEP_SESSIONS, recallConversation, rememberConversation } from "../src/session.mjs";
+import { KEEP_CHARS, KEEP_MESSAGES, KEEP_MS, KEEP_PHOTO_CHARS, KEEP_SESSIONS, finishAction, recallConversation, rememberConversation } from "../src/session.mjs";
 import { IMAGE_GONE } from "../src/siri.mjs";
 
 const say = (role, text) => ({ role, parts: [{ type: "text", text }] });
@@ -176,4 +176,27 @@ test("存储写不进去（返回失败或抛错）：不抛出，返回 false�
 	}
 	assert.deepEqual(recallConversation("sess_a", 2), TALK);
 	assert.deepEqual(recallConversation("sess_b", 2), []);
+});
+
+test("延迟回执按调用消费一次，写入失败时不报告成功", () => {
+	surge.reset();
+	const id = "sess_late";
+	for (const key of ["first", "second"]) {
+		rememberConversation(id, TALK, Date.now(), { id: key, choiceId: key, started: Date.now(), confirmation: "收到" });
+	}
+	rememberConversation(id, TALK);
+	const ack = key => finishAction(id, key, [{ id: key, output: "done" }]);
+	const { write } = globalThis.$persistentStore;
+	try {
+		globalThis.$persistentStore.write = () => false;
+		assert.equal(ack("second").ok, false);
+	} finally {
+		globalThis.$persistentStore.write = write;
+	}
+	for (const key of ["second", "first"]) {
+		assert.equal(ack(key).ok, true);
+		assert.equal(ack(key), null);
+	}
+	assert.deepEqual(recallConversation(id), TALK);
+	assert.equal(rememberConversation(id, [say("user", "a".repeat(KEEP_CHARS + 1))]), false);
 });

@@ -30,6 +30,8 @@ Directory:
 
 ```
 src/main.mjs          Chat script: parse Siri request → ask model → (generate image) → build Siri response
+src/actions.mjs       Siri action selection, event extraction, confirmation and device handoff
+src/action-settings.mjs  Action prompts and the command renderer shared by Siri and the panel
 src/account.mjs       Account-info script: build account name
 src/serve-image.mjs   Local image script: return stored image
 src/panel.mjs         Surge panel script

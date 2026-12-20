@@ -188,21 +188,22 @@ const geminiEndpoint = (baseURL, model) => `${apiRoot(baseURL).replace(/\/openai
  */
 const azureEndpoint = (cfg, path) => `${cfg.baseURL.replace(/\/+$/, "")}/openai/deployments/${encodeURIComponent(cfg.model)}${path}?api-version=${encodeURIComponent(cfg.apiVersion ?? DEFAULT_AZURE_VERSION)}`;
 
-/**
- * 把工具写进请求体：客户端工具（模型调用后由脚本执行）按各家的写法转一遍，后面接上服务商自己执行的工具；一个都没有就不写 tools。
- * @param {object} body 请求体（直接修改）
- * @param {{name:string,description:string,parameters:object}[]|undefined} tools 客户端工具
- * @param {object[]|undefined} serverTools 服务商自己执行的工具，原样放进去
- * @param {(tool:{name:string,description:string,parameters:object}) => object} shape 这一家的客户端工具写法
- */
-function setTools(body, tools, serverTools, shape) {
-	const list = [...(tools ?? []).map(shape), ...(serverTools ?? [])];
-	if (list.length > 0) body.tools = list;
+// 中转的同名参数可细化联网工具，客户端工具保留脚本所需的参数定义。
+function mergeTools(serverTools = [], extra = [], functions = []) {
+	if (!Array.isArray(extra)) throw new Error("额外请求体参数中的 tools 必须是数组。");
+	const merged = new Map();
+	for (const tool of [...serverTools, ...extra]) {
+		const name = tool?.function?.name ?? tool?.name ?? tool?.type;
+		if (!name) throw new Error("额外请求体参数中的工具缺少名称或类型。");
+		merged.set(name, tool);
+	}
+	for (const tool of functions) merged.delete(tool.function?.name ?? tool.name);
+	return [...functions, ...merged.values()];
 }
 
 /**
  * 按配置构造发给模型的请求（非流式：Surge 脚本只能等完整结果再一次性返回给 Siri）。
- * 接口格式有四种：openai（/chat/completions）、responses（/responses）、anthropic（/messages）、azure（Azure OpenAI 的部署地址）。
+ * 支持 Chat Completions、Responses、Claude Messages、Gemini 和 Azure OpenAI。
  * 自定义服务商里填的「额外请求头」「额外请求体参数」最后合并进去，同名的以用户填的为准。
  * @param {object} cfg resolveConfig 的成功结果
  * @param {string} system 系统提示词
@@ -212,7 +213,11 @@ function setTools(body, tools, serverTools, shape) {
  */
 export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens, tools, serverTools } = {}) {
 	const headers = requestHeaders(cfg, { "Content-Type": "application/json" });
-	const finish = (url, body) => ({ url, headers, body: JSON.stringify({ ...body, ...cfg.body }) });
+	const finish = (url, body, shape) => {
+		const merged = { ...body, ...cfg.body };
+		if (tools?.length || serverTools?.length) merged.tools = mergeTools(serverTools, cfg.body?.tools, tools?.map(shape));
+		return { url, headers, body: JSON.stringify(merged) };
+	};
 	if (cfg.format === "anthropic") {
 		const body = {
 			model: cfg.model,
@@ -220,8 +225,7 @@ export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens,
 			system,
 			messages: messages.map(m => ({ role: m.role, content: modelParts(m.parts).map(anthropicBlock) })),
 		};
-		setTools(body, tools, serverTools, t => ({ name: t.name, description: t.description, input_schema: t.parameters }));
-		return finish(endpoint(cfg.baseURL, "/messages"), body);
+		return finish(endpoint(cfg.baseURL, "/messages"), body, t => ({ name: t.name, description: t.description, input_schema: t.parameters }));
 	}
 	if (cfg.format === "gemini") {
 		const { generationConfig, ...restBody } = cfg.body ?? {};
@@ -240,8 +244,8 @@ export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens,
 		// store: false —— 不让服务商替你保存这次对话
 		const body = { model: cfg.model, stream: false, store: false, instructions: system, input: messages.map(m => ({ role: m.role, content: modelParts(m.parts).map(part => responsesPart(m.role, part)) })) };
 		if (maxTokens) body.max_output_tokens = maxTokens;
-		setTools(body, tools, serverTools, t => ({ type: "function", name: t.name, description: t.description, parameters: t.parameters }));
-		return finish(endpoint(cfg.baseURL, "/responses"), body);
+		if (cfg.requireTool && tools?.length) body.tool_choice = "required";
+		return finish(endpoint(cfg.baseURL, "/responses"), body, t => ({ type: "function", name: t.name, description: t.description, parameters: t.parameters, ...(t.strict !== undefined && { strict: t.strict }) }));
 	}
 	const body = {
 		model: cfg.model,
@@ -250,8 +254,7 @@ export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens,
 	};
 	// 不默认限制长度：GPT-5 / o 系列等推理模型不接受 max_tokens，且会把额度花在思考上
 	if (maxTokens) body[cfg.maxTokensField ?? "max_tokens"] = maxTokens;
-	setTools(body, tools, serverTools, t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
-	return finish(cfg.format === "azure" ? azureEndpoint(cfg, "/chat/completions") : endpoint(cfg.baseURL, "/chat/completions"), body);
+	return finish(cfg.format === "azure" ? azureEndpoint(cfg, "/chat/completions") : endpoint(cfg.baseURL, "/chat/completions"), body, t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
 }
 
 /**
@@ -298,6 +301,10 @@ function toolArguments(raw) {
  * @returns {{text:string,toolCalls:{name:string,arguments:object}[]}} 回答文本与工具调用
  */
 function extractResponses(json) {
+	const calls = json.output.filter(item => item.type === "function_call");
+	if (calls.length && [json, ...calls].some(item => item.status && item.status !== "completed")) {
+		throw new UpstreamError("模型工具调用未完成，请重试。");
+	}
 	const parts = json.output
 		.filter(item => item.type === "message")
 		.flatMap(item => (typeof item.content === "string" ? [{ type: "output_text", text: item.content }] : Array.isArray(item.content) ? item.content : []));
@@ -311,7 +318,7 @@ function extractResponses(json) {
 		.join("");
 	return {
 		text: text || refusal || (typeof json.output_text === "string" ? json.output_text : ""),
-		toolCalls: json.output.filter(item => item.type === "function_call").map(item => ({ name: item.name, arguments: toolArguments(item.arguments) })),
+		toolCalls: calls.map(item => ({ name: item.name, arguments: toolArguments(item.arguments) })),
 	};
 }
 
@@ -377,6 +384,7 @@ function extractGemini(json) {
 		.map(part => part.text)
 		.join("");
 	const toolCalls = parts.filter(part => part.functionCall).map(part => ({ name: part.functionCall.name, arguments: toolArguments(part.functionCall.args) }));
+	if (toolCalls.length && candidate.finishReason && candidate.finishReason !== "STOP") throw new UpstreamError("模型工具调用未完成，请重试。");
 	if (!text && toolCalls.length === 0) {
 		const blocked = json.promptFeedback?.blockReason;
 		if (blocked) throw new UpstreamError(`上游拦截了这条请求（${blocked}）。`);
@@ -403,6 +411,7 @@ function extractAnswer(json) {
 	// Anthropic：content 是 block 数组；流式分片是 content_block_delta
 	if (json.type === "content_block_delta") return { text: json.delta?.type === "text_delta" ? json.delta.text : "", toolCalls: [] };
 	if (Array.isArray(json.content)) {
+		if (json.stop_reason === "max_tokens" && json.content.some(block => block.type === "tool_use")) throw new UpstreamError("模型工具调用未完成，请重试。");
 		return {
 			text: json.content
 				.filter(block => block.type === "text")
@@ -414,6 +423,7 @@ function extractAnswer(json) {
 	// OpenAI：message.content 可能是字符串或分段数组；流式分片是 delta.content
 	const choice = json.choices?.[0];
 	const message = choice?.message;
+	if (choice?.finish_reason === "length" && message?.tool_calls?.length) throw new UpstreamError("模型工具调用未完成，请重试。");
 	const content = message?.content ?? choice?.delta?.content ?? message?.refusal;
 	return {
 		text: Array.isArray(content) ? content.map(part => part.text ?? "").join("") : typeof content === "string" ? content : "",
@@ -433,7 +443,7 @@ function extractReply(json) {
 }
 
 /**
- * 解析模型返回的内容。个别中转站无视 stream:false 仍返回 SSE，这里一并兼容（这种情况下拿不到工具调用）。
+ * 解析模型返回的内容。个别中转站无视 stream:false 仍返回 SSE，这里一并兼容。
  * @param {number} status HTTP 状态码
  * @param {string} body 响应体文本
  * @param {string} [contentType] 响应的 Content-Type（只用在「内容是空的」的报错里）
@@ -444,6 +454,29 @@ export function parseResponse(status, body, contentType) {
 	if (status < 200 || status >= 300) throw new UpstreamError(`上游返回 ${status}：${errorMessage(body)}`, status);
 	const reply = parseReplyBody(body, status, contentType);
 	return { ...reply, text: stripThinking(reply.text) };
+}
+
+// 只接收有结束标记的工具调用，断流时即使参数看似完整也不执行。
+function streamTools(events) {
+	const calls = new Map();
+	let complete = false;
+	for (const event of events) {
+		const choice = event.choices?.[0];
+		for (const part of choice?.delta?.tool_calls ?? []) {
+			const call = calls.get(part.index) ?? { name: "", args: "" };
+			call.name += part.function?.name ?? "";
+			call.args += part.function?.arguments ?? "";
+			calls.set(part.index, call);
+		}
+		if (choice?.finish_reason === "tool_calls") complete = true;
+		if (event.type === "content_block_start" && event.content_block?.type === "tool_use") {
+			calls.set(event.index, { name: event.content_block.name, args: "", input: event.content_block.input });
+		}
+		if (event.delta?.type === "input_json_delta" && calls.has(event.index)) calls.get(event.index).args += event.delta.partial_json;
+		if (event.type === "message_delta" && event.delta?.stop_reason === "tool_use") complete = true;
+	}
+	if (calls.size && !complete) throw new UpstreamError("模型工具调用未完成，请重试。");
+	return Array.from(calls.values(), call => ({ name: call.name, arguments: toolArguments(call.args || call.input) }));
 }
 
 /**
@@ -457,18 +490,23 @@ function parseReplyBody(body, status, contentType) {
 	if (/^\s*(data|event):/.test(body)) {
 		const annotations = [];
 		const seen = new Set();
-		const text = body
+		const events = body
 			.split(/\r?\n\r?\n/)
 			.flatMap(block => block.split(/\r?\n/).filter(line => line.startsWith("data:")))
 			.map(line => line.slice(5).trim())
 			.filter(data => data && data !== "[DONE]")
-			.map(data => {
-				const chunk = JSON.parse(data);
-				extractAnnotations(chunk, annotations, seen);
-				return extractAnswer(chunk).text;
-			})
-			.join("");
-		return { text, toolCalls: [], ...(annotations.length > 0 && { annotations }) };
+			.map(data => JSON.parse(data));
+		const text = events.map(chunk => {
+			extractAnnotations(chunk, annotations, seen);
+			return extractAnswer(chunk).text;
+		}).join("");
+		const completed = events.find(event => event.type === "response.completed")?.response;
+		if (completed?.output?.length) {
+			const reply = extractAnswer(completed);
+			if (!reply.text) reply.text = text;
+			return { ...reply, ...(annotations.length > 0 && { annotations }) };
+		}
+		return { text, toolCalls: streamTools(events), ...(annotations.length > 0 && { annotations }) };
 	}
 	let json;
 	try {

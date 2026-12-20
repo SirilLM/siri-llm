@@ -4,6 +4,7 @@ import { basename } from "node:path";
 import { test } from "node:test";
 import vm from "node:vm";
 import { build } from "esbuild";
+import { ARGUMENTS } from "../src/arguments.mjs";
 import { bundleOptions } from "../bundle-options.mjs";
 import { bytesToBase64 } from "../src/bytes.mjs";
 import { IMAGE_HOST, IMAGE_PATH } from "../src/constants.mjs";
@@ -198,6 +199,20 @@ const scriptsOf = html => [...html.matchAll(/<script nonce="[0-9a-f]+">([\s\S]*?
 /** 用面板页面的方式调用面板脚本的接口（同站、带令牌） */
 const webCall = (surge, action, { logs = [], argument, token, body = "{}" } = {}) =>
 	runBundle("SiriLLM.web.js", { surge, logs, argument, method: "POST", url: `${WEB_ORIGIN}/siri-llm/api/${action}`, headers: { "x-siri-token": token, "sec-fetch-site": "same-origin" }, body });
+
+test("打包文件：面板默认值与模块参数一致，密钥只显示填写状态", async () => {
+	const surge = createSurge();
+	const entry = await runBundle("SiriLLM.web.js", { surge, method: "GET", url: `${WEB_ORIGIN}/gateway/oauth/banned` });
+	const token = new URL(entry.response.headers.Location).searchParams.get("t");
+	const { response } = await webCall(surge, "state", { token });
+	const { values, secrets } = JSON.parse(response.body);
+	for (const { name, value } of ARGUMENTS) {
+		if (name.endsWith("Key")) {
+			assert.ok(!(name in values));
+			assert.equal(secrets[name], null);
+		} else assert.equal(values[name], value, name);
+	}
+});
 
 test("设置面板（打包后）：入口直接跳到面板页；页面脚本放进假浏览器，经由打包后的接口，完整走通「选模型 → 测试 → 保存」", async t => {
 	const up = await startFakeProvider({

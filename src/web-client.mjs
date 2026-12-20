@@ -11,9 +11,10 @@
  * 数据流：打开页面 → api("state") 取回当前设置 → 用户的修改先存进 draft（草稿）→
  * 「测试」「选择模型」把草稿一起交给 Surge 试用 → 点「保存」才真正写入。
  *
+ * @param {Function} renderTemplate 与设备指令共用的模板渲染函数
  * @param {{token:string,app?:string}} boot 页面启动时由服务端传入的信息（访问令牌；运行在哪个代理工具里，没传就当 Surge）
  */
-export function client(boot) {
+export function client(boot, renderTemplate) {
 	"use strict";
 
 	const SEP = " · ";
@@ -408,7 +409,7 @@ export function client(boot) {
 
 	const logRow = entry => {
 		const tone = entry.pass ? "muted" : entry.ok ? "good" : "bad";
-		const name = featureName(entry.feature) + (entry.kind === "image" ? SEP + "绘图" : "");
+		const name = featureName(entry.feature) + (entry.kind === "image" ? SEP + "绘图" : entry.kind === "action" ? SEP + "系统操作" : "");
 		const detail = entry.pass ? [entry.when, "原样交给千问"] : [entry.when, entry.seconds, entry.chars ? entry.chars + " 字" : "", entry.model];
 		return h(
 			"div",
@@ -774,19 +775,47 @@ export function client(boot) {
 		);
 	};
 
+	const actionsCard = () => card({
+		title: "Siri 系统操作",
+		hint: "可直接创建日程、提醒事项和备忘录。",
+		action: switchControl(val("SiriActions") === "1", "Siri 系统操作", next => {
+			edit("SiriActions", next ? "1" : "0");
+			renderOne("actions");
+		}),
+	});
+
 	// ---------- 提示词页 ----------
 
 	/** 三份提示词：每一类请求一份 */
+	const timeNote = "手机当前时间会自动附在最后。";
 	const PROMPTS = {
-		SystemPrompt: { title: "Siri 对话提示词", builtin: () => (val("ImageProvider") ? view.builtin.draw : view.builtin.plain), notes: "每次提问，手机上的当前时间会自动附在最后。" },
-		ComposePrompt: { title: "写作工具提示词", builtin: () => view.builtin.compose, notes: "给写作工具里的「撰写」用。\n输出格式的要求（正文加三条修改建议）会自动附在后面，不用写。\n每次请求，手机上的当前时间会自动附在最后。" },
-		VisionPrompt: { title: "视觉智能提示词", builtin: () => view.builtin.vision, notes: "给相机识图用，照片会连同提示词一起交给模型。\n每次请求，手机上的当前时间会自动附在最后。" },
+		SystemPrompt: { title: "Siri 对话提示词", builtin: () => (val("ImageProvider") ? view.builtin.draw : view.builtin.plain), notes: timeNote },
+		ComposePrompt: { title: "写作工具提示词", builtin: () => view.builtin.compose, notes: "给写作工具里的「撰写」用。\n输出格式的要求（正文加三条修改建议）会自动附在后面，不用写。\n" + timeNote },
+		VisionPrompt: { title: "视觉智能提示词", builtin: () => view.builtin.vision, notes: "给相机识图用，照片会连同提示词一起交给模型。\n" + timeNote },
+	};
+
+	const examples = {
+		CalendarTemplate: {
+			notes: "{时间}包含日期。[在{地点}]可选。[reference]是标题。",
+			reference: "读书会",
+			cases: [["有地点", { 时间: "2027年1月3日下午3点", 地点: "市图书馆" }], ["无地点", { 时间: "2027年1月3日下午3点" }]],
+		},
+		ReminderTemplate: {
+			notes: "[时间为{时间}，]可选。[reference]是标题。",
+			reference: "归还图书",
+			cases: [["有时间", { 时间: "2027年1月3日 14:00" }], ["无时间", {}]],
+		},
+		NoteTemplate: {
+			notes: "[reference]是标题和正文，分两行。",
+			reference: "阅读清单\n周末去图书馆借书",
+			cases: [["指令预览", {}]],
+		},
 	};
 
 	/** 一份提示词：折叠着只显示是「内置」还是「自定义」，点开才能看和改。选自定义时先带出内置内容，方便在它的基础上改 */
 	const promptCard = name => {
-		const def = PROMPTS[name];
-		const builtin = def.builtin();
+		const def = PROMPTS[name] ?? view.actionPrompts[name] ?? view.actionTemplates[name];
+		const builtin = typeof def.builtin === "function" ? def.builtin() : def.builtin;
 		const mode = ui.promptMode[name] || (val(name) ? "custom" : "builtin");
 		const open = Boolean(ui.open[name]);
 		const toggleOpen = () => {
@@ -811,29 +840,38 @@ export function client(boot) {
 			badge(mode === "custom" ? "自定义" : "内置", mode === "custom" ? "accent" : ""),
 			h("span", { class: "chev" }, icon("chevron", 18)),
 		);
-		const body = open
-			? [
-					list([
-						row(
-							segmented(
-								[
-									{ value: "builtin", label: "内置" },
-									{ value: "custom", label: "自定义" },
-								],
-								mode,
-								pick => {
-									ui.promptMode[name] = pick;
-									if (pick === "builtin") edit(name, "");
-									renderOne("prompt:" + name);
-								},
-							),
-						),
-						mode === "custom" ? areaRow({ value: val(name) || builtin, rows: 12, oninput: event => edit(name, event.target.value) }) : areaRow({ value: builtin, rows: 9, readonly: true }),
-					]),
-					foot((mode === "custom" ? "上面是内置提示词，可以直接在它的基础上改。\n全部删掉就等于用内置的。\n" : "这是内置提示词。想自己写，点上面的「自定义」。\n") + def.notes),
-				]
-			: [];
-		return h("section", { class: "card" + (open ? " open" : "") }, head, ...body);
+		if (!open) return h("section", { class: "card" }, head);
+		const example = examples[name];
+		const preview = example && h("div", { class: "row block preview", role: "status" });
+		const updatePreview = () => {
+			if (!example) return;
+			const rows = [];
+			for (const [caption, fields] of example.cases) {
+				const { value, error } = renderTemplate(def, val(name), fields);
+				if (error) return preview.replaceChildren(h("p", { class: "err" }, error));
+				rows.push(h("p", { class: "hint" }, caption), h("p", { class: "reply" }, value.replace("[reference]", example.reference)));
+			}
+			preview.replaceChildren(...rows);
+		};
+		updatePreview();
+		const custom = mode === "custom";
+		const controls = segmented([{ value: "builtin", label: "内置" }, { value: "custom", label: "自定义" }], mode, pick => {
+			ui.promptMode[name] = pick;
+			if (pick === "builtin") edit(name, "");
+			renderOne("prompt:" + name);
+		});
+		const editor = areaRow({
+			value: val(name) || builtin, readonly: !custom, rows: example ? 2 : custom ? 12 : 9,
+			hint: example?.notes,
+			oninput: event => {
+				edit(name, event.target.value);
+				updatePreview();
+			},
+		});
+		const notes = example ? "预览仅供参考，指令由 Siri 解析。" : def.notes ||
+			(name === "ScreenCalendarPrompt" ? "用于识别图片中的日程和场次。" : "追加到 Siri 对话提示词后。");
+		return h("section", { class: "card open" }, head, list([row(controls), editor, preview]),
+			foot((custom ? "清空后恢复内置内容。\n" : "想自己写，点上面的「自定义」。\n") + notes));
 	};
 
 	// ---------- 接管页 ----------
@@ -932,13 +970,13 @@ export function client(boot) {
 	/** 页面 → 里面的卡片（id 就是 renderOne 用的名字） */
 	const PAGES = [
 		{ id: "overview", label: "概览", glyph: "home", cards: ["hero", "stats", "takeover", "history"] },
-		{ id: "models", label: "模型", glyph: "cpu", cards: ["model", "search", "test", "image"] },
-		{ id: "prompts", label: "提示词", glyph: "text", cards: ["prompt:SystemPrompt", "prompt:ComposePrompt", "prompt:VisionPrompt"] },
+		{ id: "models", label: "模型", glyph: "cpu", cards: ["model", "search", "actions", "test", "image"] },
+		{ id: "prompts", label: "提示词", glyph: "text", cards: [...Object.keys(PROMPTS), "CalendarPrompt", "ScreenCalendarPrompt", "ReminderPrompt", "NotePrompt", ...Object.keys(examples)].map(name => "prompt:" + name) },
 		{ id: "features", label: "接管", glyph: "toggle", cards: ["intro", "feature:vision", "feature:compose", "feature:chat", "feature:account"] },
 		{ id: "settings", label: "设置", glyph: "sliders", cards: ["look", "general", "maintenance", "about"] },
 	];
 
-	const BUILDERS = { hero: heroCard, stats: statsCard, takeover: takeoverCard, history: historyCard, model: modelCard, search: searchCard, test: testCard, image: imageCard, intro: introCard, look: lookCard, general: generalCard, maintenance: maintenanceCard, about: aboutCard };
+	const BUILDERS = { hero: heroCard, stats: statsCard, takeover: takeoverCard, history: historyCard, model: modelCard, search: searchCard, actions: actionsCard, test: testCard, image: imageCard, intro: introCard, look: lookCard, general: generalCard, maintenance: maintenanceCard, about: aboutCard };
 
 	/** 按 id 生成一张卡片 */
 	const build = id => {

@@ -30,6 +30,8 @@ E2E_PROVIDER=deepseek E2E_KEY=你的密钥 E2E_WEB_SEARCH=1 node e2e.mjs "今天
 
 ```
 src/main.mjs         对话脚本：解析 Siri 请求 → 问模型 → （画图）→ 生成 Siri 响应
+src/actions.mjs      判断操作意图、识屏选场、确认预览、构造设备指令
+src/action-settings.mjs  系统操作提示词和面板预览共用的指令渲染函数
 src/account.mjs      账号信息脚本：生成账号名
 src/serve-image.mjs  本地图片脚本：返回存好的图片
 src/panel.mjs        Surge 面板脚本
