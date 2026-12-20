@@ -24,6 +24,8 @@ Surge、Loon、Quantumult X、Stash、Shadowrocket 通用：把 Siri 的通用�
 Grok、ChatGPT、Gemini、Claude、DeepSeek，以及 Responses、Claude 格式的中转可以打开联网搜索，回答附来源卡片。
 Gemini、ChatGPT 和 Grok 可以基于你发来的照片或刚画的图改图。
 
+开启[Siri 系统操作](docs/USAGE.md#siri-系统操作)后，可以创建日程、提醒事项和备忘录，也可以从屏幕上的活动海报中选择场次并添加到日历。
+
 ## 打开方法
 
 装好并开启 MITM 后，打开 iOS 设置 → 千问 → 反馈与申诉，浏览器会直接打开设置面板。

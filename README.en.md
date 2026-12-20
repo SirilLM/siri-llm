@@ -24,6 +24,8 @@ Supports Grok, Claude, GPT, Gemini, DeepSeek, plus OpenAI-compatible and Claude-
 Grok, ChatGPT, Gemini, Claude, DeepSeek, and relays in Responses or Claude format can enable web search, with source cards attached to answers.
 Gemini, ChatGPT, and Grok can edit the photos you send or the image you just drew.
 
+Enable [Siri device actions](docs/USAGE.en.md#siri-device-actions) to create calendar events, reminders and notes. Siri can also read an event poster and let you pick a date.
+
 ## Opening the Settings Panel
 
 After installing and enabling MITM, go to iOS Settings → Qwen → Feedback & Complaints, and the browser will open the settings panel directly.
