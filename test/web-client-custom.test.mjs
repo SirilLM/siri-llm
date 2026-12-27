@@ -565,3 +565,24 @@ test("接口格式没存过（旧数据、手写的设置）：按 OpenAI 兼容
 	assert.equal(panel.hasRow(CARD, "部署名"), false);
 	assert.equal(panel.hasButton("选择"), true);
 });
+
+test("绘图选自定义服务商且与对话不是同一份：在绘图卡片中显示「地址」输入框，修改后可原地开启中转改图并保存", async () => {
+	const panel = await openPanel({
+		args: GROK,
+		seed: () => saveSettings({ set: { CustomIds: "ab12cd", Custom_ab12cd_Name: "画图中转", Custom_ab12cd_Format: "openai", Custom_ab12cd_URL: "", Custom_ab12cd_Model: "m" } }),
+	});
+	panel.go("模型");
+	panel.choose(panel.select("绘图", "服务商"), "custom:ab12cd");
+	assert.deepEqual(panel.labels("绘图"), ["服务商", "地址", "模型", "思考强度", "中转改图", "密钥", "绘图协议"]);
+	assert.equal(panel.switchOf("中转改图"), undefined);
+
+	const addrInput = panel.input("绘图", "地址");
+	panel.type(addrInput, "https://draw.example.test");
+	assert.equal(panel.input("绘图", "地址"), addrInput);
+	panel.switchOf("中转改图").click();
+	panel.type(panel.input("绘图", "模型"), "img-1");
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(field("ab12cd", "URL"), "https://draw.example.test");
+	assert.equal(readSettings().ImageEditURL, "https://draw.example.test/v1");
+});

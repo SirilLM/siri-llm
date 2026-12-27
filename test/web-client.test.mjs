@@ -1303,6 +1303,52 @@ test("中转改图：默认关闭，保存时绑定绘图地址，可以撤销",
 	assert.ok(!readSettings().ImageEditURL);
 });
 
+test("绘图选内置中转且对话不是中转：显示「地址」输入框，原地更新「中转改图」开关，且草稿可直接用于画图与保存", async t => {
+	const png = fakePng(64, 48, 120);
+	const up = await startFakeProvider({
+		image: () => ({ body: { data: [{ b64_json: bytesToBase64(png) }] } }),
+	});
+	t.after(() => up.close());
+
+	const panel = await openPanel({ args: { Provider: "deepseek", DeepSeekKey: "sk-ds-1234567890abcdef" } });
+	panel.go("模型");
+	panel.choose(panel.select("绘图", "服务商"), "relay");
+	assert.deepEqual(panel.labels("绘图"), ["服务商", "地址", "模型", "思考强度", "中转改图", "密钥", "绘图协议"]);
+	assert.match(panel.section("绘图").querySelector(".foot").textContent, /地址写到 \/v1 为止/);
+	assert.equal(panel.switchOf("中转改图"), undefined, "还没填地址时只显示提示，不显示开关");
+	assert.match(panel.section("绘图").textContent, /请先填写地址/);
+
+	const addrInput = panel.input("绘图", "地址");
+	panel.type(addrInput, "https://");
+	assert.equal(panel.switchOf("中转改图"), undefined, "不完整的地址不应开放中转改图开关");
+	assert.equal(panel.input("绘图", "地址"), addrInput, "输入过程不重画整张卡片，避免输入框失焦");
+
+	panel.type(addrInput, up.url);
+	assert.equal(panel.input("绘图", "地址"), addrInput, "填写合法地址后仍保持同一个输入框节点");
+	assert.equal(panel.switchOf("中转改图").getAttribute("aria-checked"), "false");
+
+	panel.type(panel.input("绘图", "模型"), "img-relay");
+	panel.switchOf("中转改图").click();
+	assert.equal(panel.switchOf("中转改图").getAttribute("aria-checked"), "true");
+
+	panel.button("画一张试试").click();
+	await panel.settle();
+	assert.ok(panel.section("绘图").querySelector(".result").hasClass("good"));
+	assert.equal(up.requests[0].url, "/v1/images/generations");
+	assert.equal(up.requests[0].body.model, "img-relay");
+
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(readSettings().RelayURL, `${up.url}/v1`);
+	assert.equal(readSettings().ImageEditURL, `${up.url}/v1`);
+	assert.equal(readSettings().ImageProvider, "relay");
+	assert.equal(readSettings().ImageModel, "img-relay");
+
+	panel.choose(panel.select("对话模型", "服务商"), "relay");
+	assert.deepEqual(panel.labels("绘图"), ["服务商", "模型", "思考强度", "中转改图", "绘图协议"], "对话也是中转时，不再在绘图卡片重复显示地址和密钥");
+	assert.equal(panel.input("对话模型", "地址").value, `${up.url}/v1`);
+});
+
 test("异步绘图：面板切换协议、只提交、手动取回", async t => {
 	const png = fakePng(64, 64, 500);
 	const up = await startFakeProvider({

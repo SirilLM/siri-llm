@@ -676,21 +676,41 @@ export function client(boot) {
 		if (item) {
 			const imgModel = () => imageModel(item);
 			const thinking = thinkingSlotRow("image", "ImageThinkingLevel", imgModel);
+			const urlField = item.relay ? "RelayURL" : item.custom ? fieldName(item.cid, "URL") : "";
+			let refreshRelayEdit = () => {};
+			if (urlField && item.id !== chat.id) {
+				rows.push(
+					textRow({
+						title: "地址",
+						name: urlField,
+						placeholder: item.relay ? "https://example.com/v1" : formatInfo(item.format).urlPlaceholder,
+						onedit: () => {
+							thinking.refresh();
+							refreshRelayEdit();
+						},
+					}),
+				);
+			}
 			rows.push(textRow({ title: "模型", name: "ImageModel", placeholder: item.image.model || "必填", after: linkButton("选择", () => pickModel("image")), onedit: thinking.refresh }));
 			rows.push(thinking.slot);
 			if (item.relay || item.custom) {
-				const address = (() => {
-					const url = val(item.relay ? "RelayURL" : fieldName(item.cid, "URL")).trim().replace(/\/+$/, "");
-					return /^https?:\/\/[^/]+$/i.test(url) ? url + "/v1" : url;
-				})();
-				const on = !!address && val("ImageEditURL") === address;
-				rows.push(row(
-					grow(label("中转改图"), h("p", { class: "hint" }, "开启后会把参考照片发给当前绘图地址。仅限支持 OpenAI JSON /images/edits 的可信服务。")),
-					!address ? h("span", { class: "hint" }, "请先填写地址") : switchControl(on, "中转改图", next => {
-						edit("ImageEditURL", next ? address : "");
-						renderPage();
-					}),
-				));
+				const relayEditRow = row();
+				refreshRelayEdit = () => {
+					const url = val(urlField).trim().replace(/\/+$/, "");
+					const address = /^https?:\/\/[^/\s]+/i.test(url) && !/\s/.test(url) ? (/^https?:\/\/[^/]+$/i.test(url) ? url + "/v1" : url) : "";
+					const on = !!address && val("ImageEditURL") === address;
+					relayEditRow.replaceChildren(
+						grow(label("中转改图"), h("p", { class: "hint" }, "开启后会把参考照片发给当前绘图地址。仅限支持 OpenAI JSON /images/edits 的可信服务。")),
+						!address
+							? h("span", { class: "hint" }, "请先填写地址")
+							: switchControl(on, "中转改图", next => {
+									edit("ImageEditURL", next ? address : "");
+									renderPage();
+								}),
+					);
+				};
+				refreshRelayEdit();
+				rows.push(relayEditRow);
 			}
 			if (item.id !== chat.id) rows.push(secretRow("密钥", item), clearKeyRow(item, "image"));
 			if (item.relay || item.custom) {
@@ -715,8 +735,9 @@ export function client(boot) {
 			}
 		}
 		const same = item && item.id === chat.id ? "和对话用的是同一把密钥。\n" : "";
+		const addrNote = item && (item.relay || item.custom) && item.id !== chat.id ? "地址写到 /v1 为止，只写域名会自动补上 /v1。\n" : "";
 		const searching = item && searchExclusiveOn() ? "联网搜索打开着：画图或改图时自动切到画图，其余问题照常联网。\n" : "";
-		return group("绘图", rows, item ? searching + same + "对话模型需要支持工具调用，才能自己决定要不要画图。\n图片要小于 9 MB。" : "选一家，就能让 Siri 画图。\n画图和对话用同一家的密钥。");
+		return group("绘图", rows, item ? searching + same + addrNote + "对话模型需要支持工具调用，才能自己决定要不要画图。\n图片要小于 9 MB。" : "选一家，就能让 Siri 画图。\n画图和对话用同一家的密钥。");
 	};
 
 	// ---------- 联网搜索 ----------
