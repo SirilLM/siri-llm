@@ -41,8 +41,8 @@ export const isXAIURL = isHost("api.x.ai");
  */
 export function normalizeRelayURL(raw) {
 	const url = raw.trim().replace(/\/+$/, "");
-	if (!/^https?:\/\/[^/\s]+/i.test(url)) return "";
-	return /^https?:\/\/[^/]+$/i.test(url) ? `${url}/v1` : url;
+	if (/\s/.test(url) || !/^https?:\/\/[^/\s?#]+/i.test(url)) return "";
+	return /^https?:\/\/[^/\s?#]+$/i.test(url) ? `${url}/v1` : url;
 }
 
 /**
@@ -56,7 +56,7 @@ export function normalizeAzureURL(raw) {
 	const text = raw.trim();
 	const cut = text.indexOf("?");
 	const head = (cut < 0 ? text : text.slice(0, cut)).replace(/\/+$/, "");
-	if (!/^https?:\/\/[^/\s]+/i.test(head)) return null;
+	if (/\s/.test(head) || !/^https?:\/\/[^/\s?#]+/i.test(head)) return null;
 	const query = cut < 0 ? "" : text.slice(cut + 1);
 	const version = /(?:^|&)api-version=([^&#\s]+)/i.exec(query)?.[1];
 	return { baseURL: head.replace(/\/openai(?:\/(?:deployments\/[^/]+(?:\/.*)?|v1(?:\/.*)?))?$/i, ""), apiVersion: version ?? DEFAULT_AZURE_VERSION };

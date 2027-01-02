@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_ACCOUNT_TEXT, IMAGE_PROVIDERS, TIMEOUT, defaultSystemPrompt, maskKey, normalizeRelayURL, parseArgument, resolveConfig, resolveImageConfig } from "../src/config.mjs";
+import { normalizeAzureURL } from "../src/urls.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "../src/compose.mjs";
 import { DEFAULT_VISION_PROMPT } from "../src/vision.mjs";
 import { ANTHROPIC_WEB_TOOLS, DEEPSEEK_WEB_TOOLS, GEMINI_WEB_TOOLS, RESPONSES_WEB_TOOLS, resolveProviderName } from "../src/providers.mjs";
@@ -315,6 +316,12 @@ test("normalizeRelayURL、TIMEOUT、IMAGE_PROVIDERS：设置面板的校验规�
 	assert.equal(normalizeRelayURL("https://a.com/"), "https://a.com/v1");
 	assert.equal(normalizeRelayURL("https://a.com/v1/"), "https://a.com/v1");
 	assert.equal(normalizeRelayURL("a.com"), "");
+	assert.equal(normalizeRelayURL("https://a.com extra"), "");
+	assert.equal(normalizeRelayURL("https://a.com/v1 extra"), "");
+	assert.equal(normalizeRelayURL("https://a.com?x=1"), "https://a.com?x=1");
+	assert.equal(normalizeRelayURL("https://a.com#frag"), "https://a.com#frag");
+	assert.equal(normalizeAzureURL("https://res.openai.azure.com extra"), null);
+	assert.deepEqual(normalizeAzureURL("https://res.openai.azure.com/openai/v1?api-version=2025-01-01"), { baseURL: "https://res.openai.azure.com", apiVersion: "2025-01-01" });
 	assert.deepEqual(TIMEOUT, { default: 60, min: 10, max: 110 });
 	assert.deepEqual(IMAGE_PROVIDERS, ["grok", "openai", "gemini", "relay"]);
 });
